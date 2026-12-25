@@ -1,24 +1,36 @@
 import 'dart:async';
 
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saber/data/routes.dart';
 import 'package:saber/study/ai/study_ai_service.dart';
 import 'package:saber/study/ai/study_ai_settings_page.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
 import 'package:saber/study/knowledge/knowledge_list_page.dart';
+import 'package:saber/study/notes/study_note_generator.dart';
+import 'package:saber/study/notes/study_note_picker_controller.dart';
+import 'package:saber/study/notes/study_note_picker_page.dart';
 import 'package:saber/study/questions/question_list_page.dart';
 import 'package:study_core/study_core.dart' show StudyDocumentType;
 
 /// Study-library landing page for the knowledge base, question bank and AI
 /// settings. Original Saber notes/PDF/sync remain reachable elsewhere.
 class StudyHomePage extends StatefulWidget {
-  const StudyHomePage({super.key, this.dataLayer, this.files, this.ai});
+  const StudyHomePage({
+    super.key,
+    this.dataLayer,
+    this.files,
+    this.ai,
+    this.noteGenerator,
+  });
 
   /// Optional injection for widget tests; production opens `study.db` lazily.
   final StudyDataLayer? dataLayer;
   final StudyFileService? files;
   final StudyAiDependencies? ai;
+  final StudyNoteGenerator? noteGenerator;
 
   @override
   State<StudyHomePage> createState() => _StudyHomePageState();
@@ -97,6 +109,7 @@ class _StudyHomePageState extends State<StudyHomePage> {
               dataLayer: snapshot.data!,
               files: _files,
               ai: _ai,
+              noteGenerator: widget.noteGenerator,
             );
           },
         ),
@@ -110,11 +123,13 @@ class _StudyHomeContent extends StatefulWidget {
     required this.dataLayer,
     required this.files,
     required this.ai,
+    this.noteGenerator,
   });
 
   final StudyDataLayer dataLayer;
   final StudyFileService files;
   final StudyAiDependencies ai;
+  final StudyNoteGenerator? noteGenerator;
 
   @override
   State<_StudyHomeContent> createState() => _StudyHomeContentState();
@@ -192,6 +207,46 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
         builder: (_) => StudyAiSettingsPage(dependencies: widget.ai),
       ),
     );
+  }
+
+  Future<void> _generateNoteFromPicker() async {
+    if (_busy) return;
+    final selection = await Navigator.of(context)
+        .push<StudyNotePickerSelection>(
+          MaterialPageRoute(
+            builder: (_) => StudyNoteReferencePickerPage(
+              repository: widget.dataLayer.repository,
+              showTitleField: true,
+              confirmLabel: '生成笔记',
+            ),
+          ),
+        );
+    if (selection == null || !mounted) return;
+    try {
+      final generated =
+          await (widget.noteGenerator ?? const StudyNoteGenerator())
+              .generateNote(
+                context: context,
+                repository: widget.dataLayer.repository,
+                items: selection.items,
+                title: selection.title,
+                includeAnswers: selection.includeAnswers,
+              );
+      if (!mounted) return;
+      final failed = generated.failedFormulas.length;
+      final message = failed == 0
+          ? '已生成学习笔记（${generated.itemCount} 项，${generated.pageCount} 页），正在打开编辑…'
+          : '已生成学习笔记，但有 $failed 个公式渲染失败，已保留可编辑的 LaTeX 源码。';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+      await context.push(RoutePaths.editFilePath(generated.notePath));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('生成学习笔记失败：$error')));
+    }
   }
 
   Future<void> _importStudyJson() async {
@@ -379,6 +434,25 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
                         onPressed: _openAiSettings,
                         icon: const Icon(Icons.tune_rounded),
                         label: const Text('配置 AI'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _FeatureCard(
+                    key: const ValueKey('study-notes-card'),
+                    icon: Icons.edit_note_rounded,
+                    title: '学习笔记',
+                    subtitle: '把学习库内容变成可编辑的 Saber 笔记',
+                    description:
+                        '可同时混合选择多个知识点和题目，生成一份可直接编辑的笔记；'
+                        '也可在已有笔记的菜单中选择“插入学习库引用”。题目默认包含原答案与原解析，'
+                        '公式以图片嵌入，其余文字可编辑；关联关系保存在本地学习库数据库。',
+                    actions: [
+                      FilledButton.icon(
+                        key: const ValueKey('study-generate-note'),
+                        onPressed: _busy ? null : _generateNoteFromPicker,
+                        icon: const Icon(Icons.note_add_outlined, size: 19),
+                        label: const Text('选择内容生成笔记'),
                       ),
                     ],
                   ),

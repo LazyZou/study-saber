@@ -847,3 +847,76 @@ class StudyExportException implements Exception {
   @override
   String toString() => 'StudyExportException: $message';
 }
+
+/// The kind of study-library item a note can be linked to.
+enum StudyNoteItemType {
+  knowledgePoint('knowledge_point'),
+  question('question');
+
+  const StudyNoteItemType(this.wireName);
+
+  final String wireName;
+
+  static StudyNoteItemType fromWireName(String value) =>
+      values.firstWhere((type) => type.wireName == value);
+}
+
+/// One item a note should be associated with, independent of the note path.
+///
+/// Value equality makes it convenient to de-duplicate references in the UI and
+/// when passing them to `StudyRepository.addNoteLinks`.
+class StudyNoteReference {
+  const StudyNoteReference({required this.itemType, required this.itemId});
+
+  final StudyNoteItemType itemType;
+  final String itemId;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudyNoteReference &&
+          other.itemType == itemType &&
+          other.itemId == itemId;
+
+  @override
+  int get hashCode => Object.hash(itemType, itemId);
+
+  @override
+  String toString() =>
+      'StudyNoteReference(itemType: ${itemType.wireName}, itemId: $itemId)';
+}
+
+/// A persisted association between a note path and a study-library item.
+class StudyNoteLink {
+  const StudyNoteLink({
+    required this.notePath,
+    required this.itemType,
+    required this.itemId,
+    required this.createdAt,
+  });
+
+  /// The note path exactly as supplied by the caller (without `.sbn2`).
+  final String notePath;
+  final StudyNoteItemType itemType;
+  final String itemId;
+
+  /// UTC ISO8601 timestamp recorded when the link was first inserted.
+  final String createdAt;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StudyNoteLink &&
+          other.notePath == notePath &&
+          other.itemType == itemType &&
+          other.itemId == itemId &&
+          other.createdAt == createdAt;
+
+  @override
+  int get hashCode => Object.hash(notePath, itemType, itemId, createdAt);
+
+  @override
+  String toString() =>
+      'StudyNoteLink(notePath: $notePath, itemType: ${itemType.wireName}, '
+      'itemId: $itemId, createdAt: $createdAt)';
+}

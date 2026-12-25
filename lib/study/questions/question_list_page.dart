@@ -1,10 +1,14 @@
 import 'dart:async';
 
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saber/data/routes.dart';
 import 'package:saber/study/ai/study_ai_service.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
+import 'package:saber/study/notes/study_note_generate_dialog.dart';
+import 'package:saber/study/notes/study_note_generator.dart';
 import 'package:saber/study/questions/question_detail_page.dart';
 import 'package:saber/study/questions/question_list_controller.dart';
 import 'package:study_core/study_core.dart';
@@ -30,11 +34,13 @@ class QuestionListPage extends StatefulWidget {
     required this.dataLayer,
     required this.files,
     required this.ai,
+    this.noteGenerator,
   });
 
   final StudyDataLayer dataLayer;
   final StudyFileService files;
   final StudyAiDependencies ai;
+  final StudyNoteGenerator? noteGenerator;
 
   @override
   State<QuestionListPage> createState() => _QuestionListPageState();
@@ -46,6 +52,8 @@ class _QuestionListPageState extends State<QuestionListPage> {
   Timer? _searchDebounce;
   bool _importing = false;
   bool _exporting = false;
+  bool _selectionMode = false;
+  final List<String> _selectedIds = [];
 
   @override
   void initState() {
@@ -127,26 +135,163 @@ class _QuestionListPageState extends State<QuestionListPage> {
     if (mounted) await _controller.load();
   }
 
+  void _enterSelectionMode() {
+    setState(() {
+      _selectionMode = true;
+      _selectedIds.clear();
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelected(Question question) {
+    setState(() {
+      if (!_selectedIds.remove(question.id)) _selectedIds.add(question.id);
+    });
+  }
+
+  void _selectAllVisible() {
+    setState(() {
+      for (final question in _controller.visibleQuestions) {
+        if (!_selectedIds.contains(question.id)) _selectedIds.add(question.id);
+      }
+    });
+  }
+
+  Future<void> _generateNoteFromSelection() async {
+    if (_selectedIds.isEmpty) return;
+    final refs = [
+      for (final id in _selectedIds)
+        StudyNoteReference(itemType: StudyNoteItemType.question, itemId: id),
+    ];
+    final options = await showStudyNoteGenerateDialog(
+      context,
+      itemCount: refs.length,
+      hasQuestions: true,
+    );
+    if (options == null || !mounted) return;
+    try {
+      final generated =
+          await (widget.noteGenerator ?? const StudyNoteGenerator())
+              .generateNote(
+                context: context,
+                repository: widget.dataLayer.repository,
+                items: refs,
+                title: options.title,
+                includeAnswers: options.includeAnswers,
+              );
+      if (!mounted) return;
+      _exitSelectionMode();
+      final failed = generated.failedFormulas.length;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              failed == 0
+                  ? '已生成学习笔记（${generated.itemCount} 项，${generated.pageCount} 页），正在打开编辑…'
+                  : '已生成学习笔记，但有 $failed 个公式渲染失败，已保留 LaTeX 源码。',
+            ),
+          ),
+        );
+      await context.push(RoutePaths.editFilePath(generated.notePath));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('生成学习笔记失败：$error')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('题库'),
-        actions: [
-          IconButton(
-            key: const ValueKey('study-question-import'),
-            tooltip: '导入题库 JSON',
-            onPressed: _importing || _exporting ? null : _import,
-            icon: const Icon(Icons.file_upload_outlined),
-          ),
-          IconButton(
-            key: const ValueKey('study-question-export'),
-            tooltip: '导出题库 JSON',
-            onPressed: _importing || _exporting ? null : _export,
-            icon: const Icon(Icons.file_download_outlined),
-          ),
-        ],
+        title: Text(_selectionMode ? '选择题（${_selectedIds.length}）' : '题库'),
+        leading: _selectionMode
+            ? IconButton(
+                key: const ValueKey('study-question-selection-close'),
+                tooltip: '退出选择',
+                onPressed: _exitSelectionMode,
+                icon: const Icon(Icons.close_rounded),
+              )
+            : null,
+        actions: _selectionMode
+            ? [
+                TextButton(
+                  key: const ValueKey('study-question-select-all'),
+                  onPressed: _selectAllVisible,
+                  child: const Text('全选当前'),
+                ),
+                TextButton(
+                  key: const ValueKey('study-question-selection-cancel'),
+                  onPressed: _exitSelectionMode,
+                  child: const Text('取消'),
+                ),
+              ]
+            : [
+                IconButton(
+                  key: const ValueKey('study-question-select-note'),
+                  tooltip: '多选生成学习笔记',
+                  onPressed: _enterSelectionMode,
+                  icon: const Icon(Icons.note_add_outlined),
+                ),
+                IconButton(
+                  key: const ValueKey('study-question-import'),
+                  tooltip: '导入题库 JSON',
+                  onPressed: _importing || _exporting ? null : _import,
+                  icon: const Icon(Icons.file_upload_outlined),
+                ),
+                IconButton(
+                  key: const ValueKey('study-question-export'),
+                  tooltip: '导出题库 JSON',
+                  onPressed: _importing || _exporting ? null : _export,
+                  icon: const Icon(Icons.file_download_outlined),
+                ),
+              ],
       ),
+      bottomNavigationBar: _selectionMode
+          ? SafeArea(
+              top: false,
+              child: Material(
+                color: Theme.of(context).colorScheme.surfaceContainerLow,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '已选 ${_selectedIds.length} 道题，将按选择顺序写入同一份笔记',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      TextButton(
+                        key: const ValueKey('study-question-selection-clear'),
+                        onPressed: _selectedIds.isEmpty
+                            ? null
+                            : () => setState(_selectedIds.clear),
+                        child: const Text('清空'),
+                      ),
+                      const SizedBox(width: 6),
+                      FilledButton.icon(
+                        key: const ValueKey('study-question-generate-note'),
+                        onPressed: _selectedIds.isEmpty
+                            ? null
+                            : _generateNoteFromSelection,
+                        icon: const Icon(Icons.note_add_outlined, size: 19),
+                        label: const Text('生成笔记'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : null,
       body: SafeArea(
         child: Column(
           children: [
@@ -350,7 +495,10 @@ class _QuestionListPageState extends State<QuestionListPage> {
           question: question,
           paper: _controller.paperForQuestion(question),
           hasAiExplanation: _controller.hasAiExplanation(question),
-          onTap: () => _openDetail(question),
+          selected: _selectionMode ? _selectedIds.contains(question.id) : null,
+          onTap: _selectionMode
+              ? () => _toggleSelected(question)
+              : () => _openDetail(question),
         );
       },
     );
@@ -413,12 +561,14 @@ class _QuestionTile extends StatelessWidget {
     required this.paper,
     required this.hasAiExplanation,
     required this.onTap,
+    this.selected,
   });
 
   final Question question;
   final QuestionPaper? paper;
   final bool hasAiExplanation;
   final VoidCallback onTap;
+  final bool? selected;
 
   @override
   Widget build(BuildContext context) {
@@ -438,6 +588,18 @@ class _QuestionTile extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (selected != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Checkbox(
+                          value: selected,
+                          onChanged: (_) => onTap(),
+                        ),
+                      ),
+                    ),
                   Expanded(
                     child: Text(
                       '$orderLabel${studyQuestionTypeLabel(question.type)}',

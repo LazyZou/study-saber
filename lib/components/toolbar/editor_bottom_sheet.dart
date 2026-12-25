@@ -31,6 +31,8 @@ class EditorBottomSheet extends StatefulWidget {
     required this.canRasterPdf,
     required this.getIsWatchingServer,
     required this.setIsWatchingServer,
+    required this.onInsertStudyReferences,
+    required this.onOpenStudyLinks,
   });
 
   final bool invert;
@@ -49,6 +51,8 @@ class EditorBottomSheet extends StatefulWidget {
   final bool canRasterPdf;
   final bool Function() getIsWatchingServer;
   final void Function(bool) setIsWatchingServer;
+  final VoidCallback onInsertStudyReferences;
+  final VoidCallback onOpenStudyLinks;
 
   @override
   State<EditorBottomSheet> createState() => _EditorBottomSheetState();
@@ -78,6 +82,35 @@ class _EditorBottomSheetState extends State<EditorBottomSheet> {
         child: ListView(
           shrinkWrap: true,
           children: [
+            const SizedBox(height: 16),
+            Text('学习库笔记', style: TextTheme.of(context).titleMedium),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const ValueKey('editor-insert-study-reference'),
+                  onPressed: widget.coreInfo.readOnly
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          widget.onInsertStudyReferences();
+                        },
+                  icon: const Icon(Icons.library_add_outlined),
+                  label: const Text('插入学习库引用'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('editor-open-study-links'),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    widget.onOpenStudyLinks();
+                  },
+                  icon: const Icon(Icons.link_rounded),
+                  label: const Text('学习库关联'),
+                ),
+              ],
+            ),
             const SizedBox(height: 16),
             Wrap(
               spacing: 8,

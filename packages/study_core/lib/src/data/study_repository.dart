@@ -530,6 +530,205 @@ class StudyRepository {
     return rows.isEmpty ? null : _aiGenerationFromRow(rows.first);
   }
 
+  // ---------------------------------------------------------------------------
+  // Note <-> study item links
+  // ---------------------------------------------------------------------------
+
+  /// Adds links from [notePath] to [items] in a single transaction.
+  ///
+  /// The note file and the referenced items do not need to exist (a link may
+  /// point at a missing/deleted item so the UI can show it as missing).
+  /// [notePath] is stored verbatim: no `.sbn2` extension is appended and the
+  /// caller's path form is preserved. Duplicate references, both within
+  /// [items] and already stored, are ignored and keep their original
+  /// `created_at`. Every newly inserted row shares the timestamp
+  /// `(now ?? DateTime.now()).toUtc().toIso8601String()`.
+  Future<void> addNoteLinks(
+    String notePath,
+    Iterable<StudyNoteReference> items, {
+    DateTime? now,
+  }) async {
+    _requireNotePath(notePath);
+    final unique = <StudyNoteReference>{};
+    for (final item in items) {
+      _requireItemId(item.itemId);
+      unique.add(item);
+    }
+    if (unique.isEmpty) return;
+    final timestamp = (now ?? DateTime.now()).toUtc().toIso8601String();
+    await _db.transaction((txn) async {
+      for (final item in unique) {
+        await txn.rawInsert(
+          'INSERT OR IGNORE INTO study_note_links '
+          '(note_path, item_type, item_id, created_at) '
+          'VALUES (?, ?, ?, ?)',
+          [notePath, item.itemType.wireName, item.itemId, timestamp],
+        );
+      }
+    });
+  }
+
+  /// Returns every link stored for [notePath].
+  ///
+  /// Sorted by `created_at ASC, item_type ASC, item_id ASC`. Insertion order is
+  /// not persisted, so this is a stable order based on the stored values.
+  Future<List<StudyNoteLink>> getNoteLinks(String notePath) async {
+    _requireNotePath(notePath);
+    final rows = await _db.query(
+      'study_note_links',
+      where: 'note_path = ?',
+      whereArgs: [notePath],
+      orderBy: 'created_at ASC, item_type ASC, item_id ASC',
+    );
+    return rows.map(_noteLinkFromRow).toList(growable: false);
+  }
+
+  /// Returns every link pointing at [itemType] + [itemId].
+  ///
+  /// Sorted by `note_path ASC, created_at ASC` (with item type/id as final
+  /// tie-breakers). Type and id are matched independently, so the same id
+  /// string on a knowledge point and a question never mixes.
+  Future<List<StudyNoteLink>> getLinksForItem(
+    StudyNoteItemType itemType,
+    String itemId,
+  ) async {
+    _requireItemId(itemId);
+    final rows = await _db.query(
+      'study_note_links',
+      where: 'item_type = ? AND item_id = ?',
+      whereArgs: [itemType.wireName, itemId],
+      orderBy: 'note_path ASC, created_at ASC, item_type ASC, item_id ASC',
+    );
+    return rows.map(_noteLinkFromRow).toList(growable: false);
+  }
+
+  /// Moves all links from [oldPath] to [newPath] in a single transaction.
+  ///
+  /// Paths are stored verbatim (no slash/extension normalization). When
+  /// [newPath] already has links, overlapping items are kept at the target
+  /// (their `created_at` is preserved by `INSERT OR IGNORE`) while every other
+  /// item from both paths is present afterwards. No-op when paths are equal or
+  /// [oldPath] has no links.
+  Future<void> renameNotePath(String oldPath, String newPath) async {
+    _requireNotePath(oldPath);
+    _requireNotePath(newPath);
+    if (oldPath == newPath) return;
+    await _db.transaction((txn) async {
+      final existing = await txn.query(
+        'study_note_links',
+        columns: ['note_path'],
+        where: 'note_path = ?',
+        whereArgs: [oldPath],
+        limit: 1,
+      );
+      if (existing.isEmpty) return;
+      await txn.rawInsert(
+        'INSERT OR IGNORE INTO study_note_links '
+        '(note_path, item_type, item_id, created_at) '
+        'SELECT ?, item_type, item_id, created_at FROM study_note_links '
+        'WHERE note_path = ?',
+        [newPath, oldPath],
+      );
+      await txn.delete(
+        'study_note_links',
+        where: 'note_path = ?',
+        whereArgs: [oldPath],
+      );
+    });
+  }
+
+  /// Moves every link in the directory [oldPrefix] to [newPrefix] in a single
+  /// transaction.
+  ///
+  /// Trailing `/` characters are stripped from both prefixes (a lone `/` is
+  /// kept). A path matches when it equals the old prefix or starts with
+  /// `oldPrefix + '/'`, so `'/dir'` matches `'/dir'`, `'/dir/a'` and
+  /// `'/dir/sub/b'`, but not `'/directory/a'`. Matching uses `substr`, not
+  /// `LIKE`, so `%` and `_` in paths are literal characters. The remainder
+  /// below the old prefix is preserved and joined to the new prefix
+  /// (`'/dir/sub/b'` -> `'/new/sub/b'`).
+  ///
+  /// A prefix of `/` is the root directory: it matches every path that starts
+  /// with `/` and maps `'/a/b'` to `'<newPrefix>/a/b'` (or `'/a/b'` when the
+  /// new prefix is also `/`); relative paths are not touched.
+  ///
+  /// Existing target rows are never overwritten: moved rows are inserted with
+  /// `INSERT OR IGNORE`, so overlapping links keep the target's `created_at`
+  /// and all other items are still moved. Original rows are removed inside the
+  /// same transaction first, which also makes moving a directory into its own
+  /// descendant (for example `/dir` -> `/dir/archive`) safe.
+  Future<void> renameNotePathPrefix(String oldPrefix, String newPrefix) async {
+    final oldBase = _normalizePrefix(oldPrefix);
+    final newBase = _normalizePrefix(newPrefix);
+    if (oldBase == newBase) return;
+    await _db.transaction((txn) async {
+      final rows = await txn.query(
+        'study_note_links',
+        columns: ['note_path', 'item_type', 'item_id', 'created_at'],
+        where: _prefixWhere(oldBase),
+        whereArgs: _prefixArgs(oldBase),
+        orderBy: 'note_path ASC, item_type ASC, item_id ASC',
+      );
+      if (rows.isEmpty) return;
+      final moves = <({Map<String, Object?> row, String newPath})>[];
+      for (final row in rows) {
+        final newPath = _replacePrefix(
+          row['note_path']! as String,
+          oldBase,
+          newBase,
+        );
+        moves.add((row: row, newPath: newPath));
+      }
+      // Delete the old rows before inserting their new locations. If the new
+      // prefix lies under the old one, inserted rows could otherwise still
+      // match the old prefix and be removed again.
+      await txn.delete(
+        'study_note_links',
+        where: _prefixWhere(oldBase),
+        whereArgs: _prefixArgs(oldBase),
+      );
+      for (final move in moves) {
+        final row = move.row;
+        await txn.rawInsert(
+          'INSERT OR IGNORE INTO study_note_links '
+          '(note_path, item_type, item_id, created_at) '
+          'VALUES (?, ?, ?, ?)',
+          [move.newPath, row['item_type'], row['item_id'], row['created_at']],
+        );
+      }
+    });
+  }
+
+  /// Deletes all links stored for exactly [notePath] in a single transaction.
+  Future<void> deleteNoteLinks(String notePath) async {
+    _requireNotePath(notePath);
+    await _db.transaction((txn) async {
+      await txn.delete(
+        'study_note_links',
+        where: 'note_path = ?',
+        whereArgs: [notePath],
+      );
+    });
+  }
+
+  /// Deletes every link under [prefix] in a single transaction.
+  ///
+  /// Prefix normalization and matching are the same as
+  /// [renameNotePathPrefix]: `'/dir'` matches `'/dir'` and `'/dir/...'` but not
+  /// `'/directory/...'`, and trailing `/` are ignored. A root prefix `/`
+  /// deletes every link whose `note_path` starts with `/` (all absolute note
+  /// paths); relative paths are kept. Empty prefixes throw [ArgumentError]
+  /// before touching the database.
+  Future<void> deleteNoteLinksPrefix(String prefix) async {
+    final base = _normalizePrefix(prefix);
+    await _db.transaction((txn) async {
+      await txn.rawDelete(
+        'DELETE FROM study_note_links WHERE ${_prefixWhere(base)}',
+        _prefixArgs(base),
+      );
+    });
+  }
+
   Future<List<StudyAssetRecord>> getAllAssetRecords() async {
     final rows = await _db.query('study_assets', orderBy: 'id');
     return rows
@@ -695,6 +894,67 @@ class StudyRepository {
       adopted: row['adopted'] == 1,
     );
   }
+
+  StudyNoteLink _noteLinkFromRow(Map<String, Object?> row) {
+    return StudyNoteLink(
+      notePath: row['note_path']! as String,
+      itemType: StudyNoteItemType.fromWireName(row['item_type']! as String),
+      itemId: row['item_id']! as String,
+      createdAt: row['created_at']! as String,
+    );
+  }
+}
+
+void _requireNotePath(String notePath) {
+  if (notePath.isEmpty) {
+    throw ArgumentError('notePath 不能为空');
+  }
+}
+
+void _requireItemId(String itemId) {
+  if (itemId.isEmpty) {
+    throw ArgumentError('itemId 不能为空');
+  }
+}
+
+/// Strips trailing `/` from a directory prefix while keeping a lone `/`.
+///
+/// A prefix is required to be non-empty; an empty prefix is rejected before
+/// any database work happens.
+String _normalizePrefix(String prefix) {
+  if (prefix.isEmpty) {
+    throw ArgumentError('prefix 不能为空');
+  }
+  var normalized = prefix;
+  while (normalized.length > 1 && normalized.endsWith('/')) {
+    normalized = normalized.substring(0, normalized.length - 1);
+  }
+  return normalized;
+}
+
+/// SQL predicate selecting rows matched by a normalized directory prefix.
+///
+/// Uses `substr`/`length` rather than `LIKE` so `%` and `_` in note paths are
+/// matched literally. The non-root case binds the prefix four times.
+const String _prefixWhereNonRoot =
+    '(note_path = ? OR (length(note_path) > length(?) '
+    "AND substr(note_path, 1, length(?) + 1) = ? || '/'))";
+const String _prefixWhereRoot =
+    "(length(note_path) >= 1 AND substr(note_path, 1, 1) = '/')";
+
+String _prefixWhere(String prefix) =>
+    prefix == '/' ? _prefixWhereRoot : _prefixWhereNonRoot;
+
+List<Object?> _prefixArgs(String prefix) =>
+    prefix == '/' ? const [] : [prefix, prefix, prefix, prefix];
+
+/// Maps a matched [notePath] from [oldBase] to [newBase].
+String _replacePrefix(String notePath, String oldBase, String newBase) {
+  if (notePath == oldBase) return newBase;
+  final remainder = oldBase == '/'
+      ? notePath.substring(1)
+      : notePath.substring(oldBase.length + 1);
+  return newBase == '/' ? '/$remainder' : '$newBase/$remainder';
 }
 
 List<String> _decodeStringList(String value) =>

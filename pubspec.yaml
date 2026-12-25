@@ -173,6 +173,11 @@ dependencies:
     path: packages/study_core
   # Knowledge-point detail rendering: Markdown plus inline/block LaTeX.
   gpt_markdown: ^1.4.2
+  # Study-note generation: convert Markdown to editable Quill rich text and
+  # rasterize individual LaTeX formulas with the already-bundled renderer.
+  markdown: ^7.4.0
+  flutter_quill_delta_from_html: ^1.5.3
+  val_latex_flutter: ^1.0.0
 
 dev_dependencies:
   flutter_test:

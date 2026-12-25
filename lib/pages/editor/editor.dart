@@ -50,7 +50,15 @@ import 'package:saber/data/tools/select.dart';
 import 'package:saber/data/tools/shape_pen.dart';
 import 'package:saber/i18n/strings.g.dart';
 import 'package:saber/pages/home/whiteboard.dart';
+import 'package:saber/study/notes/study_note_builder.dart';
+import 'package:saber/study/notes/study_note_generator.dart';
+import 'package:saber/study/notes/study_note_insertion.dart';
+import 'package:saber/study/notes/study_note_link_service.dart';
+import 'package:saber/study/notes/study_note_links_page.dart';
+import 'package:saber/study/notes/study_note_picker_controller.dart';
+import 'package:saber/study/notes/study_note_picker_page.dart';
 import 'package:sbn/change.dart';
+import 'package:study_core/study_core.dart' show StudyRepository;
 import 'package:super_clipboard/super_clipboard.dart';
 
 class const _PhotoInfo(final Uint8List bytes, final String extension);
@@ -1933,6 +1941,116 @@ class EditorState extends State<Editor> {
           }
         }
       },
+      onInsertStudyReferences: () {
+        unawaited(_insertStudyReferences());
+      },
+      onOpenStudyLinks: () {
+        unawaited(_openStudyLinks());
+      },
+    );
+  }
+
+  Future<void> _insertStudyReferences() async {
+    if (coreInfo.readOnly) return;
+    final StudyRepository repository;
+    try {
+      repository = await StudyNoteLinkService.instance.repository;
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('打开学习库失败：$error')));
+      return;
+    }
+    if (!mounted) return;
+    final selection = await Navigator.of(context)
+        .push<StudyNotePickerSelection>(
+          MaterialPageRoute(
+            builder: (_) => StudyNoteReferencePickerPage(
+              repository: repository,
+              showTitleField: false,
+              confirmLabel: '插入引用',
+            ),
+          ),
+        );
+    if (selection == null || !mounted || coreInfo.readOnly) return;
+    try {
+      final build = await const StudyNoteGenerator().buildPagesForReferences(
+        context: context,
+        repository: repository,
+        items: selection.items,
+        includeAnswers: selection.includeAnswers,
+      );
+      if (!mounted) {
+        for (final page in build.pages) {
+          page.dispose();
+        }
+        return;
+      }
+      final newPages = <EditorPage>[...build.pages, createBlankStudyNotePage()];
+      late final int startPageIndex;
+      setState(() {
+        startPageIndex = appendStudyNotePages(
+          coreInfo,
+          newPages,
+          listenToQuillChanges: listenToQuillChanges,
+        );
+        history.recordChange(
+          HistoricMultiplePageInsert(
+            pageIndex: startPageIndex,
+            pages: newPages,
+          ),
+        );
+      });
+      autosaveAfterDelay();
+      try {
+        await StudyNoteLinkService.instance.addNoteLinks(
+          coreInfo.filePath,
+          selection.items,
+        );
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text('引用已插入，但记录学习库关联失败：$error')));
+        }
+      }
+      if (!mounted) return;
+      final failed = build.failedFormulas.length;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              failed == 0
+                  ? '已追加 ${newPages.length} 页学习库引用，正在保存。'
+                  : '已追加学习库引用，但有 $failed 个公式渲染失败，已保留 LaTeX 源码。',
+            ),
+          ),
+        );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        CanvasGestureDetector.scrollToPage(
+          pageIndex: startPageIndex,
+          pages: coreInfo.pages,
+          screenWidth: MediaQuery.sizeOf(context).width,
+          transformationController: _transformationController,
+        );
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('插入学习库引用失败：$error')));
+    }
+  }
+
+  Future<void> _openStudyLinks() async {
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => StudyNoteLinksPage(notePath: coreInfo.filePath),
+      ),
     );
   }
 

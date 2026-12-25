@@ -6,16 +6,16 @@
 
 ## 当前状态（2026-12-25）
 
-- **已实现**：知识库、题库、应用内 AI、导入预览/写入、导出、Windows/Android 适配、JSON 格式与示例、两份 AI 技能。
-- **自动化**：`study_core` **57 项通过**；学习库 Flutter 测试 **66 项通过**；原 Saber 相关测试（首页/编辑保存指示/导航）26 项 + 新增 release 弹窗策略测试 2 项通过；`study_core` `dart analyze` 无问题，学习库/改动文件 `flutter analyze` 无 error/warning。
-- **构建**：Windows 与 Android 发布版均构建成功（最终产物及校验值见下文“发布产物”）。
+- **已实现**：知识库、题库、应用内 AI、导入预览/写入、导出、Windows/Android 适配、JSON 格式与示例、两份 AI 技能；**学习库与笔记关联**（混合多选生成可编辑笔记、已有笔记插入引用、公式转图片、双向关联查看/跳转、关联随重命名/移动/删除同步）。
+- **自动化**：`study_core` **77 项通过**；学习库 Flutter 测试 **86 项通过**（含新增笔记关联 builder/integration/公式真实渲染/编辑器菜单测试）；代表性原 Saber 测试 30 项中 29 项通过（`fm_write_stream_test` 目录监听 1 项既有环境失败）；`study_core` `dart analyze` 无问题，改动文件 `flutter analyze` 无 error/warning。
+- **构建**：Windows 与 Android 笔记关联版发布产物均已重建成功（Windows `flutter build windows --release --no-pub` 227.2s；Android `flutter build apk --release --no-pub` 成功，APK 约 158.8 MiB / 166,552,053 字节，v2 签名通过；最终产物及校验值见下文“发布产物”）。
 - **未验证/限制**：本环境没有可用 Android 真机或模拟器，Windows 自动化代理未进行真实 GUI 点击验收；**真实手机安装/文件选择、真实 OpenAI 兼容服务请求、真实 Windows/Android 安全存储的系统级持久化、原 Saber 手写/打字/PDF/同步完整人工回归尚未完成**。根项目原有自动化基线仍有已知 golden/文件占用/缺 Ghostscript 项未解决。详见 [docs/study/ARCHITECTURE.md](docs/study/ARCHITECTURE.md) 与 [FINAL-HANDOFF.md](docs/study/FINAL-HANDOFF.md)。
 
 ## 功能概览
 
 ### 学习库入口
 
-打开 Saber → 设置页顶部“学习库”，或直接进入 `/study` 路由。首页展示知识库、题库、AI 设置三张卡片与本地数量。
+打开 Saber → 设置页顶部“学习库”，或直接进入 `/study` 路由。首页展示知识库、题库、AI 设置、学习笔记四张卡片与本地数量。
 
 ### 知识库
 
@@ -31,6 +31,15 @@
 - 详情：题干、选项、附件图片、答案默认隐藏/可显示；原答案/原解析与 AI 答案/AI 解析分区展示；AI 改写不会覆盖原答案。
 - 知识点关联：显示导入/手动/AI 建议/已采纳来源；手动添加/撤销；AI 建议采纳/忽略；可跳转知识点详情；未知引用显示“未找到”。
 - 导出题库 JSON（包含个人关联、AI 生成记录，不包含 API Key）。
+
+### 学习笔记（学习库关联）
+
+- **从学习库生成**：首页“学习笔记”卡片 →“选择内容生成笔记”，或在知识库/题库列表点右上角笔记图标进入多选。统一选择器可搜索、切换知识点/题目 Tab、全选当前可见、清空；按首次勾选顺序把多个知识点/题目生成同一份笔记。可填标题（留空自动“学习笔记”，重名自动加序号）；题目默认写入原答案与原解析（有则写），生成前可取消；**不写入 AI 答案/解析**。
+- **生成结果**：标准可编辑 `.sbn2` 笔记，保存到 Saber 笔记根目录；知识点写标题、摘要、正文，题目写题干、选项、原答案、原解析；长内容自动分页并保留一个空白页；生成后自动打开 Saber 编辑器。公式在应用内渲染成 PNG 图片嵌入，其余文字是可编辑的 Quill 富文本；个别公式渲染失败时保留 LaTeX 源码并提示。
+- **在已有笔记中插入**：打开笔记 → 右上角“更多”→ 底部“学习库笔记”→“插入学习库引用”；选内容与是否含答案解析后，追加到**末尾的新文字页**（不改动原手写/文字/PDF 页），自动保存。只读笔记禁用插入。
+- **双向查看**：知识点/题目详情“关联笔记（N）”列出引用它的笔记，点击可打开编辑；笔记已不存在时提示并可清理关联。笔记编辑器“更多”→“学习库关联”列出该笔记记录的知识点/题目，点击打开详情。
+- **存储与联动**：关联只存于学习库独立 SQLite v2 新表 `study_note_links`（不改 `.sbn2` 格式/版本、手写/PDF/同步引擎或学习库 JSON 1.0）；应用内重命名/移动/删除笔记或目录会同步更新/清理关联。笔记内容为快照，知识点/题目后续更新不会自动改写已生成内容。
+- **未人工验证**：真实 GUI 中公式图片的视觉大小/行内对齐/深色模式、删除图片、滚动保存重开、长资料实际排版、真实手机触控/文件对话框；自动化与构建通过不等于这些人工验收已通过。详见 `docs/study/ARCHITECTURE.md` 第 11 节与 `docs/study/FINAL-HANDOFF.md`。
 
 ### 应用内 AI（OpenAI 兼容接口）
 
@@ -65,7 +74,7 @@ icacls "<解压后的 Release 目录>" /setintegritylevel (OI)(CI)M /T /C /Q
 lastRealease/
   Saber-Study-Windows-x64/       # 完整可运行目录，直接运行 saber.exe
   Saber-Study-Windows-x64.zip    # 同一 Windows 目录的压缩包
-  Saber-Study-Android.apk        # Android 安装包（≈157.4 MB）
+  Saber-Study-Android.apk        # Android 安装包（166,552,053 字节，约 158.8 MiB）
   SHA256SUMS.txt
 ```
 
@@ -73,8 +82,9 @@ lastRealease/
 - Android APK 由于超过常见的单文件 Git 托管限制（约 157 MB），请通过交付的 `lastRealease` 目录、Git 仓库 Releases 或 Git LFS 分发。
 - 最终构建校验值（2026-12-25）：
   - Windows `saber.exe`：82,944 字节，SHA-256 `4db7cb6da6dc1420b10304ce8d7ed67d81db840bab51977fca57d390372c7021`
-  - Windows `data/app.so`：28,459,992 字节，SHA-256 `8fd37c8f745d2200729eaabc87cbb4a1cb89c86cfa5bb3eb9182b011f1c9894c`
-  - Android APK：165,077,221 字节，SHA-256 `181b06bfc1a1918ded25af76111d577e869c331c7352ef055acbdb2e194f455b`（v2 签名通过，三 ABI：arm64-v8a / armeabi-v7a / x86_64）
+  - Windows `data/app.so`：29,049,816 字节，SHA-256 `9a070972821cad917fcb0bdc34dfe9556ccfaf87854032b129f4801a8001af45`
+  - Windows `Saber-Study-Windows-x64.zip`：27,645,283 字节，SHA-256 `ced2a256710ede54fb2654d18fd28b5eacf9cf8e6d41731b0a04945b31ee94e9`
+  - Android APK：166,552,053 字节，SHA-256 `96bb0a2cbb71bc3242b52468782a2b9cae98d0d09160d2f4e0a1377758cc63e7`（v2 签名通过，三 ABI：arm64-v8a / armeabi-v7a / x86_64）
 
 > 如果你只收到 Git 仓库本身而没有 `lastRealease/`，请向仓库维护者索取发布产物，或从源码按下方步骤构建。
 
@@ -172,7 +182,8 @@ flutter build apk
 ## 已知限制与待人工验收
 
 - **真实设备/接口未验证**：无 Android 真机/模拟器；真实 Windows 图形界面交互、真实 Android 文件选择器/安装、真实模型服务请求、真实系统安全存储持久化尚未人工验收。自动化测试与 Mock/fake 覆盖见架构文档。
-- **原 Saber 回归**：根项目既有自动化基线中 `test/sbn_test.dart` 有 16 项 golden 像素差、`SBA export and import` 在 Windows 清理 `.sba` 时文件占用失败、12 项 PDF golden 因无 Ghostscript 跳过；原有手写/打字（Quill）/多色马克笔/PDF 导入查看标注/完整笔记导入导出/Nextcloud 真网同步仍需人工回归。代表性原测试已通过 26 + 2 项（见上），不代表全套回归通过。
+- **原 Saber 回归**：根项目既有自动化基线中 `test/sbn_test.dart` 有 16 项 golden 像素差、`SBA export and import` 在 Windows 清理 `.sba` 时文件占用失败、12 项 PDF golden 因无 Ghostscript 跳过；原有手写/打字（Quill）/多色马克笔/PDF 导入查看标注/完整笔记导入导出/Nextcloud 真网同步仍需人工回归。本次笔记关联完成后重跑代表性原测试 30 项：29 通过，`test/fm_write_stream_test.dart` 的目录监听断言因临时目录绝对路径失败（1 项既有环境问题）；此前首页/编辑器/无 Sentry 弹窗等 26 + 2 项亦通过，不代表全套回归通过。
+- **笔记关联范围**：不修改 `.sbn2` 格式/版本；引用内容为生成时的文字/公式图片快照，不是可刷新卡片，知识点/题目更新不会自动改写笔记；公式图片本身不可编辑（其余文字可编辑）；应用内通过 FileManager 重命名/移动/删除才会同步关联，外部改文件系统可能留下缺失关联（可在详情页清理）；长内容分页为启发式，真实页面排版与图片对齐仍需人工确认；无批量删除题目/知识点功能。
 - **固定范围外功能**：不解析 PDF/不做 OCR、不做向量检索、聊天问答、自动批量出题、学习计划、错题本、间隔重复、账号/云同步；不做题目/知识点删除 UI；无附件垃圾回收；导入声明关联不能在 UI 撤销（需更新 JSON 重新导入）；题干/题目仅图片附件，不解析 PDF 附件。
 - **性能**：知识库/题库列表目前分页读入后在内存筛选，`ListView.builder` 懒构建；题库列表为 AI 标记逐题读取 personal 数据。大库可继续做 SQL/FTS 下推与批量查询（SQLite JSON1/FTS5 需评估旧 Android 支持）。
 - **AI 边界**：不同 OpenAI 兼容服务的 Base URL/额外参数/响应格式可能不同；测试连接发送最小对话请求，部分本地服务可能需要额外配置；应用不承诺所有模型都能稳定输出严格 JSON。AI 内容仅供学习参考，不覆盖原答案；官方解析/答案需以原卷为准。

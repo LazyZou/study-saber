@@ -16,6 +16,10 @@ abstract final class StudyMigrations {
       await _createVersion1(db);
       version = 1;
     }
+    if (version < 2 && to >= 2) {
+      await _createVersion2(db);
+      version = 2;
+    }
     if (version != to) {
       throw StateError(
         'No migration registered from schema version $version to $to.',
@@ -158,6 +162,34 @@ CREATE TABLE ai_generations (
     );
     batch.insert('study_schema_migrations', {
       'version': 1,
+      'applied_at': DateTime.now().toUtc().toIso8601String(),
+    });
+    await batch.commit(noResult: true);
+  }
+
+  /// Adds note <-> knowledge point / question associations.
+  ///
+  /// There is intentionally no foreign key to `knowledge_points` or
+  /// `questions`: a note may keep a reference to an item that is not present
+  /// (for example, a deleted or not-yet-imported item), and the UI shows it as
+  /// a missing target.
+  static Future<void> _createVersion2(Database db) async {
+    final batch = db.batch();
+    batch.execute('''
+CREATE TABLE study_note_links (
+  note_path TEXT NOT NULL,
+  item_type TEXT NOT NULL CHECK(item_type IN ('knowledge_point', 'question')),
+  item_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (note_path, item_type, item_id)
+)
+''');
+    batch.execute(
+      'CREATE INDEX idx_study_note_links_item '
+      'ON study_note_links(item_type, item_id)',
+    );
+    batch.insert('study_schema_migrations', {
+      'version': 2,
       'applied_at': DateTime.now().toUtc().toIso8601String(),
     });
     await batch.commit(noResult: true);

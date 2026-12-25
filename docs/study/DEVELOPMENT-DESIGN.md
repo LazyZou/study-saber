@@ -1,6 +1,6 @@
 # Saber 学习库开发设计文档
 
-> **文档版本**：1.3  
+> **文档版本**：1.4  
 > **日期**：2026-12-25  
 > **状态**：阶段 0–5 工程实现已完成（用户已明确要求继续开发）；自动化与 Windows/Android 打包通过；真机/真实 GUI/真实 AI 接口/阶段 0 人工回归未完成，**各阶段正式验收仍未全部通过**  
 > **适用对象**：后续接手开发的 AI 与开发者  
@@ -9,6 +9,8 @@
 本文档把用户需求与本项目已经确定的实现设计放在一起，作为后续开发的**实时对照基线**。它不能降低或替代上位任务书的要求，也不是阶段验收通过的证明。当前真实进度以本文第 13 节和 `ARCHITECTURE.md` 为准。
 
 > **v1.1 更新说明**：用户先后明确要求“优化并继续按方案阶段开发”和“对照 DEVELOPMENT-DESIGN.md 进行开发与测试”，交付后反馈 Windows 版打开“学习库”报 `PathAccessException ... Roaming\com.adilhanney errno=5`。据此推进了阶段 2–5 工程实现、修复 Windows 数据目录兼容性并更新本文状态/验证记录；**未降低任何验收标准，真机/真实接口/人工验收缺口仍如实标记为未通过或未验证**。
+
+> **v1.4 更新说明（学习库笔记关联，用户明确确认）**：用户要求导入知识库/题库后能与 Saber 笔记关联：可按多个知识点/题目（混合选择）生成一份可编辑笔记，也可在已有笔记中插入学习库引用；经两轮确认，采用**不修改 `.sbn2` 格式**的方案——引用文字/公式图片快照写入普通 Saber 笔记，关联记录保存在学习库独立 SQLite（数据库升级到 **v2**，新增 `study_note_links`），支持知识点/题目与笔记双向查看/跳转、题目生成时可选含原答案与原解析、公式转图片嵌入而其余文字可编辑。下文第一版“不进行笔记关联/不改笔记格式”的历史边界按用户此次明确授权调整；`.sbn2` 格式版本/结构、手写/PDF 引擎与 JSON schema 1.0 仍不改。详见新增第 15 节与 `ARCHITECTURE.md`。
 
 ---
 
@@ -97,7 +99,7 @@
 - 不做向量数据库、嵌入模型服务、聊天问答、自动批量出题、学习计划生成。
 - 不做账号、登录、云同步服务器、学习库自动同步、协作、付费。
 - 第一版不做错题本、掌握度曲线、间隔重复、智能推荐。
-- 不做笔记与知识点的双向深度集成、笔记格式修改。最多预留一个不改变笔记格式的跳转入口。
+- ~~不做笔记与知识点的双向深度集成、笔记格式修改。最多预留一个不改变笔记格式的跳转入口。~~ **v1.4 已由用户明确确认新增“笔记关联”**：在不修改 `.sbn2` 格式的前提下实现生成笔记、插入引用、外部 SQLite 关联与双向查看；仍不改笔记格式/手写/PDF 引擎，详见第 15 节。
 - 不改变 Saber 现有同步、加密、文件格式和笔记导入导出行为。
 
 若实现中发现 Saber 现有能力不满足硬性要求，**停止并报告实际缺口**，不在未确认时替换整个笔记或 PDF 模块。
@@ -230,8 +232,8 @@ docs/study/
 
 ### 6.1 SQLite 版本与迁移
 
-- `PRAGMA user_version = 1`；每次连接执行 `PRAGMA foreign_keys = ON`。
-- `StudyMigrations.migrate(db, from:, to:)`：当前只有版本 1 的建表步骤；未知版本、降级直接抛 `StateError`，不得静默继续。
+- `PRAGMA user_version = 2`；每次连接执行 `PRAGMA foreign_keys = ON`。
+- `StudyMigrations.migrate(db, from:, to:)`：依次注册 v1 建表与 v2 增补（`study_note_links`）；未知版本、降级直接抛 `StateError`，不得静默继续。旧 v1 数据库打开时保留原数据并升级到 v2。
 - `study_schema_migrations` 记录已应用版本与时间。
 - 新版本必须在 `StudyMigrations` 追加迁移步骤并更新数据库版本；不可直接改旧迁移来伪造升级路径。
 
@@ -445,7 +447,7 @@ docs/study/
 - [ ] 按 ID 更新；文件缺失 ID 不删除；重复导入幂等（导出字节、个人数据、链接、AI 记录、已有时间不因无效更新改变）。
 - [ ] 已有题：文件 personal 不覆盖本机 personal；移除旧导入声明只删 imported 行；新题可恢复 personal；声明与 personal 重叠时不丢来源、不重复行、导出可再导入。
 - [ ] 导出 → 清空 → 导入 → 再导出字节一致（知识库/题库/个人链接/AI 记录/附件）；附件按哈希去重，缺/坏附件导出失败而非静默丢图。
-- [ ] DB 版本/迁移与非法迁移目标拒绝；`user_version=1`。
+- [ ] DB 版本/迁移与非法迁移目标拒绝；`user_version=2`（含 v1→v2 保留旧数据）。
 - [ ] `dart analyze`（`packages/study_core`）无 error/warning；核心自动测试全部通过；结果诚实记录。
 - [ ] 文件大小上限、整数形式小数（`2.0`）与数字开头附件 ID 路径、AI 记录 ID 冲突、分页/筛选/搜索有测试。
 - [ ] 文档/提示词与 Schema 一致：附件限制、ID 规则、必填根数组、选项说明、字段路径、样例语义。
@@ -545,6 +547,65 @@ dart analyze
 
 ---
 
+## 15. 学习库笔记关联（v1.4，2026-12-25 用户确认）
+
+> 本节记录用户本次明确确认的功能范围与实现，优先于前文第一版“不做笔记关联”的历史边界；不改变 `.sbn2` 格式、手写/PDF 引擎与 JSON schema 1.0。
+
+### 15.1 用户确认的需求
+
+- 两个入口都要：从学习库多选生成新笔记；在已有 Saber 笔记中插入学习库引用。
+- 新笔记为标准可编辑 `.sbn2` 笔记；引用内容是文字/公式图片快照，关联记录保存在独立 SQLite；支持任意输入（不仅高考/数学）。
+- 知识点写入标题、摘要、正文；题目写入题干、选项、原答案、原解析（有则写）；生成前可勾选是否包含答案与原解析；**不写 AI 生成内容**。
+- 同一份笔记可混合选择知识点和题目；学习库首页提供统一选择器，知识库/题库列表也支持多选生成；保留选择顺序。
+- 公式转成 PNG 图片嵌入笔记，其余文字保持可编辑（Quill 富文本）；若个别公式渲染失败，保留可编辑的 LaTeX 源码并提示。
+- 已有笔记插入时追加到末尾并新建文字页，不改动已有手写/文字/PDF 页面；自动保存。
+- 知识点/题目详情可看到关联笔记并打开；笔记编辑器菜单“学习库关联”可查看来源并跳转到详情；笔记重命名/移动/删除时同步关联。
+
+### 15.2 数据与持久化
+
+- `StudyDatabase.currentVersion = 2`；v1→v2 迁移新增：
+  ```sql
+  CREATE TABLE study_note_links (
+    note_path TEXT NOT NULL,
+    item_type TEXT NOT NULL CHECK(item_type IN ('knowledge_point', 'question')),
+    item_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (note_path, item_type, item_id)
+  );
+  CREATE INDEX idx_study_note_links_item ON study_note_links(item_type, item_id);
+  ```
+- `note_path` 是不带 `.sbn2/.sbn` 扩展的 Saber 笔记路径（根目录笔记形如 `/标题`）；不要求文件或目标条目当前存在，方便显示缺失来源并允许清理；没有外键，不改现有表。v1 旧数据库的原有数据保留。
+- `StudyRepository` 新增：`addNoteLinks`（幂等、输入去重、UTC 时间）、`getNoteLinks`、`getLinksForItem`、`renameNotePath`、`renameNotePathPrefix`、`deleteNoteLinks`、`deleteNoteLinksPrefix`。前缀匹配以路径分隔符为边界（`/dir` 不匹配 `/directory`），嵌套前缀移动有专门处理。
+- 关联仅存在 `study.db`；不写进 `.sbn2`、JSON 导出、Nextcloud 同步或学习库 JSON schema，也不写 API Key。
+
+### 15.3 笔记内容构建与公式
+
+- `lib/study/notes/study_note_builder.dart`：`StudyNoteMarkdownBuilder` 负责标题合法化、知识点/题目内容拼装（不读 AI 字段）、长内容分页（每项另起页；每页约 20 行/1200 字符阈值，显示公式按多行估算）；`StudyNotePageBuilder` 把 Markdown→HTML→Quill Delta，公式先抽取为占位符，再替换为真实渲染出的 PNG data URI；`flutter_quill_delta_from_html` 与 `markdown` 提升为直接依赖（版本已在原锁文件、官方源）。
+- `lib/study/notes/study_formula_renderer.dart`：`WidgetStudyFormulaRenderer` 在阻塞式加载层下用应用已捆绑的 `val_latex_flutter`（`Math.tex`）渲染行内/独立公式并由 `RepaintBoundary` 捕获 PNG；在一次生成中批量处理所有公式，显示进度；失败返回空并回退为 HTML 转义的 `<code>$tex$</code>` 可编辑文本。
+- `lib/study/notes/study_image_embed_builder.dart`：在 `InnerCanvas` 的 `QuillEditorConfig.embedBuilders` 中提供 `StudyImageEmbedBuilder`，只渲染本文档生成的 Quill image embed（PNG data URI 或 http 图片）；没有此类 embed 的原笔记行为不变，未修改 `.sbn2` 版本号（仍 19）或手写/PDF/同步引擎。
+- `lib/study/notes/study_note_generator.dart`：`StudyNoteGenerator` 注入 `StudyNotePageBuilder`/`StudyNoteWriter`。生产 `DefaultStudyNoteWriter` 用 `EditorCoreInfo.createEmpty` + `saveToBinary` 生成标准 `.sbn2`，`FileManager.suffixFilePathToMakeItUnique('/标题')` 确定根目录唯一路径，追加一个空白文字页，然后写入关联；写关联失败时删除刚生成的笔记。标题去掉 `\\/:*?"<>|` 等非法字符并限制 72 字符，空标题回退“学习笔记”。
+- `lib/study/notes/study_note_insertion.dart`：`appendStudyNotePages` 只在 `coreInfo.pages` 末尾追加新页并注册 Quill 监听，不修改既有页面；编辑器随后记录 `HistoricMultiplePageInsert`、触发 `autosaveAfterDelay()` 并滚动到新页。
+
+### 15.4 UI 与笔记联动
+
+- **统一混合选择器**：`StudyNoteReferencePickerPage` / `StudyNotePickerController` 同时加载知识点和题目；带搜索、知识点/题目 Tab、已选计数、全选当前可见、清空；按首次勾选顺序保留选择；支持可选标题字段与“题目包含答案与原解析”开关（默认开）。首页学习库“学习笔记”卡片→“选择内容生成笔记”使用它；生成后打开编辑器。
+- **列表多选**：`KnowledgeListPage`、`QuestionListPage` AppBar 新增“多选生成学习笔记”按钮（`study-knowledge-select-note` / `study-question-select-note`）；进入选择模式后点击卡片切换勾选、支持全选当前/清空，底部“生成笔记”弹出标题与（题库）答案解析选项；导航使用 GoRouter `/edit?path=...`。选择按钮不依赖异步加载完成才可点，避免 AppBar 未随控制器刷新导致首次禁用。
+- **编辑器**：`EditorBottomSheet` 顶部新增“学习库笔记”区：“插入学习库引用”（只读笔记禁用）与“学习库关联”。插入时在编辑器内直接打开统一选择器，调用 `buildPagesForReferences`（使用 `StudyNoteLinkService.instance.repository` 打开同一 `study.db`），追加页面、记录历史/自动保存并写关联；部分公式失败会提示。`StudyNoteLinksPage` 列出笔记关联的知识点/题目，并可打开对应详情。
+- **详情页**：`StudyRelatedNotesCard` 加入知识点详情与题目详情，按条目反查关联笔记；笔记存在时可打开 `/edit`，缺失时显示原因并提供“清理关联”；打开返回后刷新。
+- **FileManager 联动**：`moveFile` 对 `.sbn2/.sbn` 笔记成功后调用 `renameNotePath`（资产 `.sbn2.N`/`.p` 不触发）；`deleteFile` 删除笔记后清理全部该路径关联（文件已不存在也会尝试清理）；`renameDirectory` 调用 `renameNotePathPrefix` 同步目录下全部笔记。所有 hook 的数据库异常仅记 warning，不阻断文件操作。
+- **测试隔离**：`StudyNoteLinkService.testInstance` 可注入测试仓储；`StudyNoteGenerator.noteGenerator` 可注入到首页/列表页；`StudyNoteGenerator.writer`/`pageBuilder` 可在测试提供内存 writer 与假公式渲染器。
+
+### 15.5 验证与已知限制
+
+- `study_core`：`dart analyze` 无问题；`dart test -r expanded` **77 项通过**（原 57 + 数据库迁移相关 3 + note_links 17）。
+- 学习库 Flutter：`flutter test --no-pub test/study` **86 项通过**（新增 `study_note_builder_test` 9、`study_note_integration_test` 9、`study_note_formula_renderer_test` 1、`study_note_editor_menu_test` 1；其余原测试保持通过）。其中真实 `Math.tex` 渲染测试验证输出为有效 PNG；集成测试覆盖混合选择、首页/列表生成、编辑器关联页跳转、详情关联笔记打开/清理、FileManager 重命名/移动/删除联动、公式图片 embed 与富文本、AI 字段不进入笔记、includeAnswers 开关、分页/标题、空选择报错。
+- 改动文件 `flutter analyze --no-pub ...` 无 error/warning（仍有项目既有风格 info 提示；analyze 因 info 返回退出码 1）。
+- 代表性原有 root 测试 30 项运行：29 通过，`test/fm_write_stream_test.dart: system directory watch` 1 项失败（预期 `/test`、实际绝对临时路径，为 FileManager 目录监听在本环境的既有问题，与笔记关联 hook 无关）；根项目完整测试仍有已知 golden/文件占用/缺 Ghostscript 等基线缺口，尚未全绿。
+- **尚未人工验证**：真实 Windows/Android GUI 中公式图片在编辑器画布/Light/Dark 下的实际排版、点击/删除图片、滚动、保存后重开及真机触控；统一选择器大库性能；与外部笔记路径、特殊文件名的边界；原 Saber 手写/PDF/同步人工回归。Android 无真机/模拟器，Windows 未进行真实 GUI 自动化点击；需用户在最新发布版复测。
+- **快照语义**：知识点/题目更新不会自动改写已写入笔记的文字或公式图片；关联只说明来源，笔记中内容可任意编辑；需要更新可重新生成/插入，旧内容不会自动删除。笔记文件改名/移动/删除的关联同步只覆盖经过 FileManager 的应用内操作；外部直接改文件系统可能留下缺失关联（详情页可清理）。
+
+---
+
 ## 14. 变更记录
 
 | 版本 | 日期 | 说明 |
@@ -553,5 +614,6 @@ dart analyze
 | 1.1 | 2026-12-25 | 依据用户“优化并继续按方案阶段开发”“对照 DEVELOPMENT-DESIGN.md 进行开发与测试”的指示和交付后实测反馈，更新阶段状态、Windows 数据目录解析（LocalLow 优先/旧库兼容/回退）、测试与构建记录；未降低验收标准，真机/真实接口/人工验收未通过项保持显式标记 |
 | 1.2 | 2026-12-25 | 依据用户 Android 手机导入报 `unknown_path` 的实测反馈，记录用户 JSON 校验结果、Android SAF 原生读取修复与 9 项文件服务测试（学习库测试 66 项）；未降低真机/真实接口验收门槛，仍待用户手机复测 |
 | 1.3 | 2026-12-25 | 依据用户 Windows 导入 PDF 后保存无反应/无返回及启动“帮助改善程序”弹窗的实测反馈，记录 Low Mandatory Label 根因与 Windows Release 递归设 Medium 标签的部署修复、release 关闭自动 Sentry 弹窗并默认拒绝上报、26 项原 home/editor 测试与 2 项新增策略测试；未修改原编辑器/PDF/笔记格式，仍待用户 GUI 复测 |
+| 1.4 | 2026-12-25 | 用户两轮确认新增通用“学习库笔记关联”：不改 `.sbn2` 格式，新增混合选择生成/已有笔记插入引用、公式图片 + 可编辑富文本、`study_note_links`（SQLite v2）、双向查看/跳转与 FileManager 联动；记录 77 项 core + 86 项学习库测试与未人工验证项 |
 
 后续对本文件的任何修改，必须说明依据（用户确认/新阶段授权/实测发现），并同步更新相关 Schema、说明、样例、测试和 `ARCHITECTURE.md`；不得仅改文字以放行尚未满足的实现。

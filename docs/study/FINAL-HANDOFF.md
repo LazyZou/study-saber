@@ -10,6 +10,8 @@
 >
 > 交付后修复 3（2026-12-25）：用户 Windows 版导入 PDF 笔记后点保存无反应、无返回入口，且每次启动弹出“帮我们改善程序”提示。根因是 `D:\DSH\STU` 的构建产物继承了 Low Mandatory Level，Explorer 启动的 Saber 是 Low Integrity，无法写入 `Documents\Saber` 与 Roaming 偏好；原编辑器保存失败时 release 静默返回，导致 SaveIndicator 不切换为返回箭头。已把 Release 目录递归改为 Medium 标签并实测 Explorer 启动进程为 `0x2000`；同时 release 构建关闭自动 Sentry 同意弹窗、默认拒绝错误上报（设置页仍可手动开启）。详见本文第 10 节与 `ARCHITECTURE.md` 第 6.6 节。
 
+> v1.4 新增（2026-12-25，用户确认）：**学习库笔记关联**——学习库首页混合多选或知识库/题库列表多选生成可编辑 `.sbn2` 笔记；已有笔记编辑器菜单“插入学习库引用”追加到末尾新文字页；笔记与知识点/题目双向查看/跳转；公式转 PNG 内嵌、其余文字可编辑；关联存独立 SQLite v2 `study_note_links`；不改 `.sbn2` 格式、手写/PDF/同步/JSON schema 1.0；不写 AI 解析。最新自动化：`study_core` **77 项**、学习库 Flutter **86 项**通过；详见本文第 11 节与 `ARCHITECTURE.md` 第 11 节。
+
 ## 1. 交付结论
 
 - 已完成阶段 3（题库界面）、阶段 4（应用内 AI）和阶段 5（集成与交付），并按用户要求做了可行的前置优化（导入大小前置检查、知识库/题库导入导出与文件服务统一）。
@@ -155,3 +157,20 @@ flutter build apk
   - 未修改原 Saber 编辑器保存引擎、PDF 模块、笔记格式或同步。
 - **验证**：`browse_navigation_test`、`undo_disables_autosave_test`、`sentry_filter_test`、`home_subpage_transition_test` 共 **26 项通过**；新增 `test/sentry_consent_policy_test.dart` **2 项通过**；改动文件 `flutter analyze` 无问题；Windows 重建成功，Explorer 启动新 EXE 后进程完整性实测 Medium `0x2000`。**本环境无法用 CUA 点击真实 GUI**，所以导入 PDF→保存→返回、启动无弹窗的最终界面行为仍需用户手动确认。
 - **请用户复测**：先关闭旧窗口，直接运行本次最新 [saber.exe](<D:/DSH/STU/Saber-Study-Phase01/build/windows/x64/runner/Release/saber.exe>)（必须保留同目录 Release 整套文件）。启动后应不再出现“帮助我们改善程序”提示；导入 PDF 后，左上角保存成功后应切换成返回箭头，点击可回主页。若把 Release 复制到别处，请复制到桌面等普通目录；复制回 `D:\DSH\STU` 这样的 Low 标签目录可能再次出现权限问题。
+
+## 11. v1.4 学习库笔记关联（2026-12-25 用户确认）
+
+### 11.1 使用入口
+
+- **从学习库生成新笔记**：进入“学习库”→ 首页“学习笔记”卡片 →“选择内容生成笔记”，或知识库/题库列表右上角的多选生成按钮（笔记样式图标）。统一选择器可搜索、切换“知识点/题目”Tab、全选当前可见、清空，按首次勾选顺序写入同一份笔记；可填标题（留空为“学习笔记”，重名自动加序号）；题目默认包含原答案与原解析，生成前可取消“题目包含答案与原解析（有则写）”。生成后自动打开标准 Saber 编辑器，可直接修改文字；公式为嵌入图片、不可编辑；最后有一个空白页。
+- **在已有笔记中插入引用**：打开任意 Saber 笔记 → 右上角“更多”→ 底部面板顶部“学习库笔记”→“插入学习库引用”→ 选择知识点/题目与是否含答案解析 → 内容追加到**末尾的新文字页**（不改变原有手写/文字/PDF 页），随后自动保存；只读笔记不可插入。原笔记内容为快照，知识点/题目变化不会自动改写；关联只记录来源。
+- **双向查看**：知识点/题目详情新增“关联笔记（N）”卡片，点击存在的笔记打开编辑；缺失文件会提示“笔记文件已不存在”，可点击“清理关联”。笔记编辑器“更多”→“学习库关联”列出当前笔记记录的知识点/题目，点击打开对应详情。
+- **联动**：在学习库/笔记文件管理中重命名、移动（单笔记或目录）、删除笔记，会自动更新或清理 `study_note_links`；外部直接改文件系统不会自动同步。
+
+### 11.2 自动化与限制
+
+- `packages/study_core`：`dart test -r expanded` **77 项通过**，`dart analyze` 无问题；覆盖 v1→v2 迁移保留旧数据、note_links 幂等/排序/反查/重命名/目录前缀移动/删除与冲突合并。
+- Flutter：`flutter test --no-pub test/study` **86 项通过**（新增 9 项 builder、9 项 integration、1 项真实公式 PNG 渲染、1 项编辑器菜单）；`flutter analyze` 对改动文件无 error/warning（项目 info 级 lint 仍存在）。核心生成路径在临时目录用真实 `EditorCoreInfo` 序列化与读回验证；公式使用真实 `val_latex_flutter` 渲染并校验 PNG 头；单元/Widget 测试使用临时 SQLite/临时目录，不碰真实用户数据。
+- 未人工验证：真实 GUI 中公式图片视觉大小/行内对齐/深色模式、删除/编辑图片、滚动、保存后重开、大资料多页排版；Android 真机触控/文件选择、Windows 真实图形界面完整交互、真实 AI 服务；原 Saber 手写/PDF/同步人工回归仍待用户执行。相关验收缺口不因自动化通过而关闭。
+- 已知边界：不修改 `.sbn2` 格式版本；图片公式不可编辑；不支持自动更新已引用快照；无批量删除知识点/题目功能；关联表不设外键；缺失笔记需手动清理；应用内改名/移动依赖 FileManager 钩子；长内容分页为启发式（按行数/字符估算），实际页高样式可能需手动调整。
+- 本次构建后的 Windows/Android 产物与哈希见 `lastRealease/SHA256SUMS.txt`（Windows `saber.exe` 保持 `4db7cb…c7021`；`data/app.so` 29,049,816 字节 `9a0709…af45`；`Saber-Study-Windows-x64.zip` 27,645,283 字节 `ced2a2…94e9`；Android APK **166,552,053 字节**，SHA-256 `96bb0a2cbb71bc3242b52468782a2b9cae98d0d09160d2f4e0a1377758cc63e7`，v2 签名通过）。Windows 重建日志 `.toolchain/logs/25-note-build-windows.log`（退出码 0，227.2s）；Android `.toolchain/logs/25-note-build-android.log`（最终退出码 0，`assembleRelease` 278.7s，Flutter 显示 158.8MB）。本机 Android 构建使用了既有 Gradle 本地包/MICROSOFT JDK 临时覆盖（已恢复上游属性），并恢复被 `flutter pub get` 带入开发依赖 `integration_test` 的忽略生成文件 `GeneratedPluginRegistrant.java` 后成功；详见 `ARCHITECTURE.md` 第 11.4 节。APK 与 Windows 产物已放入 `lastRealease/` 并设 Medium 标签，重新生成 `SHA256SUMS.txt`；旧版 APK 哈希（181b06…）仅代表历史版本。

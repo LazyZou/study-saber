@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saber/data/routes.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
 import 'package:saber/study/knowledge/knowledge_chapter_tree.dart';
 import 'package:saber/study/knowledge/knowledge_detail_page.dart';
 import 'package:saber/study/knowledge/knowledge_list_controller.dart';
+import 'package:saber/study/notes/study_note_generate_dialog.dart';
+import 'package:saber/study/notes/study_note_generator.dart';
 import 'package:study_core/study_core.dart';
 
 /// Knowledge-base browser: search, grade/subject filters, chapter tree and
@@ -17,10 +21,12 @@ class KnowledgeListPage extends StatefulWidget {
     super.key,
     required this.dataLayer,
     required this.files,
+    this.noteGenerator,
   });
 
   final StudyDataLayer dataLayer;
   final StudyFileService files;
+  final StudyNoteGenerator? noteGenerator;
 
   @override
   State<KnowledgeListPage> createState() => _KnowledgeListPageState();
@@ -32,6 +38,8 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
   Timer? _searchDebounce;
   bool _importing = false;
   bool _exporting = false;
+  bool _selectionMode = false;
+  final List<String> _selectedIds = [];
 
   @override
   void initState() {
@@ -113,6 +121,82 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
     );
   }
 
+  void _enterSelectionMode() {
+    setState(() {
+      _selectionMode = true;
+      _selectedIds.clear();
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelected(KnowledgePoint point) {
+    setState(() {
+      if (!_selectedIds.remove(point.id)) _selectedIds.add(point.id);
+    });
+  }
+
+  void _selectAllVisible() {
+    setState(() {
+      for (final point in _controller.visiblePoints) {
+        if (!_selectedIds.contains(point.id)) _selectedIds.add(point.id);
+      }
+    });
+  }
+
+  Future<void> _generateNoteFromSelection() async {
+    if (_selectedIds.isEmpty) return;
+    final refs = [
+      for (final id in _selectedIds)
+        StudyNoteReference(
+          itemType: StudyNoteItemType.knowledgePoint,
+          itemId: id,
+        ),
+    ];
+    final options = await showStudyNoteGenerateDialog(
+      context,
+      itemCount: refs.length,
+      hasQuestions: false,
+    );
+    if (options == null || !mounted) return;
+    try {
+      final generated =
+          await (widget.noteGenerator ?? const StudyNoteGenerator())
+              .generateNote(
+                context: context,
+                repository: widget.dataLayer.repository,
+                items: refs,
+                title: options.title,
+                includeAnswers: false,
+              );
+      if (!mounted) return;
+      _exitSelectionMode();
+      final failed = generated.failedFormulas.length;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              failed == 0
+                  ? '已生成学习笔记（${generated.itemCount} 项，${generated.pageCount} 页），正在打开编辑…'
+                  : '已生成学习笔记，但有 $failed 个公式渲染失败，已保留 LaTeX 源码。',
+            ),
+          ),
+        );
+      await context.push(RoutePaths.editFilePath(generated.notePath));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('生成学习笔记失败：$error')));
+    }
+  }
+
   Future<void> _showChapterSheet() async {
     final sheetHeight = math.min(
       MediaQuery.sizeOf(context).height * 0.72,
@@ -174,22 +258,86 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('知识库'),
-        actions: [
-          IconButton(
-            key: const ValueKey('study-knowledge-import'),
-            tooltip: '导入知识库 JSON',
-            onPressed: _importing || _exporting ? null : _import,
-            icon: const Icon(Icons.file_upload_outlined),
-          ),
-          IconButton(
-            key: const ValueKey('study-knowledge-export'),
-            tooltip: '导出知识库 JSON',
-            onPressed: _importing || _exporting ? null : _export,
-            icon: const Icon(Icons.file_download_outlined),
-          ),
-        ],
+        title: Text(_selectionMode ? '选择知识点（${_selectedIds.length}）' : '知识库'),
+        leading: _selectionMode
+            ? IconButton(
+                key: const ValueKey('study-knowledge-selection-close'),
+                tooltip: '退出选择',
+                onPressed: _exitSelectionMode,
+                icon: const Icon(Icons.close_rounded),
+              )
+            : null,
+        actions: _selectionMode
+            ? [
+                TextButton(
+                  key: const ValueKey('study-knowledge-select-all'),
+                  onPressed: _selectAllVisible,
+                  child: const Text('全选当前'),
+                ),
+                TextButton(
+                  key: const ValueKey('study-knowledge-selection-cancel'),
+                  onPressed: _exitSelectionMode,
+                  child: const Text('取消'),
+                ),
+              ]
+            : [
+                IconButton(
+                  key: const ValueKey('study-knowledge-select-note'),
+                  tooltip: '多选生成学习笔记',
+                  onPressed: _enterSelectionMode,
+                  icon: const Icon(Icons.note_add_outlined),
+                ),
+                IconButton(
+                  key: const ValueKey('study-knowledge-import'),
+                  tooltip: '导入知识库 JSON',
+                  onPressed: _importing || _exporting ? null : _import,
+                  icon: const Icon(Icons.file_upload_outlined),
+                ),
+                IconButton(
+                  key: const ValueKey('study-knowledge-export'),
+                  tooltip: '导出知识库 JSON',
+                  onPressed: _importing || _exporting ? null : _export,
+                  icon: const Icon(Icons.file_download_outlined),
+                ),
+              ],
       ),
+      bottomNavigationBar: _selectionMode
+          ? SafeArea(
+              top: false,
+              child: Material(
+                color: Theme.of(context).colorScheme.surfaceContainerLow,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '已选 ${_selectedIds.length} 个知识点，将按选择顺序写入同一份笔记',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                      TextButton(
+                        key: const ValueKey('study-knowledge-selection-clear'),
+                        onPressed: _selectedIds.isEmpty
+                            ? null
+                            : () => setState(_selectedIds.clear),
+                        child: const Text('清空'),
+                      ),
+                      const SizedBox(width: 6),
+                      FilledButton.icon(
+                        key: const ValueKey('study-knowledge-generate-note'),
+                        onPressed: _selectedIds.isEmpty
+                            ? null
+                            : _generateNoteFromSelection,
+                        icon: const Icon(Icons.note_add_outlined, size: 19),
+                        label: const Text('生成笔记'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          : null,
       body: SafeArea(
         child: Column(
           children: [
@@ -424,7 +572,10 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
         return _KnowledgeTile(
           key: ValueKey('study-kp-${point.id}'),
           point: point,
-          onTap: () => _openDetail(point),
+          selected: _selectionMode ? _selectedIds.contains(point.id) : null,
+          onTap: _selectionMode
+              ? () => _toggleSelected(point)
+              : () => _openDetail(point),
         );
       },
     );
@@ -478,10 +629,16 @@ class _FilterDropdown extends StatelessWidget {
 }
 
 class _KnowledgeTile extends StatelessWidget {
-  const _KnowledgeTile({super.key, required this.point, required this.onTap});
+  const _KnowledgeTile({
+    super.key,
+    required this.point,
+    required this.onTap,
+    this.selected,
+  });
 
   final KnowledgePoint point;
   final VoidCallback onTap;
+  final bool? selected;
 
   @override
   Widget build(BuildContext context) {
@@ -500,6 +657,18 @@ class _KnowledgeTile extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (selected != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: Checkbox(
+                          value: selected,
+                          onChanged: (_) => onTap(),
+                        ),
+                      ),
+                    ),
                   Expanded(
                     child: Text(
                       point.title,

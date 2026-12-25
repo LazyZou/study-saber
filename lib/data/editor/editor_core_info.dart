@@ -107,6 +107,10 @@ class EditorCoreInfo {
       pages = [],
       assetCache = AssetCache();
 
+  /// Production factory for creating a brand-new, empty note model.
+  static EditorCoreInfo createEmpty({required String filePath}) =>
+      EditorCoreInfo.new(filePath: filePath);
+
   new _({
     required this.filePath,
     required this.readOnlyReason,

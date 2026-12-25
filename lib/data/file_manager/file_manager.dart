@@ -17,6 +17,7 @@ import 'package:saber/data/nextcloud/saber_syncer.dart';
 import 'package:saber/data/prefs.dart';
 import 'package:saber/i18n/strings.g.dart';
 import 'package:saber/pages/editor/editor.dart';
+import 'package:saber/study/notes/study_note_link_service.dart';
 import 'package:saver_gallery/saver_gallery.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -26,6 +27,50 @@ class FileManager {
   new _();
 
   static final log = Logger('FileManager');
+
+  static bool _isNoteFilePath(String filePath) {
+    return filePath.endsWith(Editor.extension) ||
+        filePath.endsWith(Editor.extensionOldJson);
+  }
+
+  static String _notePathWithoutExtension(String filePath) {
+    if (filePath.endsWith(Editor.extension)) {
+      return filePath.substring(0, filePath.length - Editor.extension.length);
+    }
+    if (filePath.endsWith(Editor.extensionOldJson)) {
+      return filePath.substring(
+        0,
+        filePath.length - Editor.extensionOldJson.length,
+      );
+    }
+    return filePath;
+  }
+
+  static Future<void> _syncStudyLinksAfterMove(
+    String fromPath,
+    String toPath,
+  ) async {
+    if (!_isNoteFilePath(fromPath) || !_isNoteFilePath(toPath)) return;
+    try {
+      await StudyNoteLinkService.instance.renameNotePath(
+        _notePathWithoutExtension(fromPath),
+        _notePathWithoutExtension(toPath),
+      );
+    } catch (error) {
+      log.warning('Failed to update study note links after move: $error');
+    }
+  }
+
+  static Future<void> _syncStudyLinksAfterDelete(String filePath) async {
+    if (!_isNoteFilePath(filePath)) return;
+    try {
+      await StudyNoteLinkService.instance.deleteNoteLinks(
+        _notePathWithoutExtension(filePath),
+      );
+    } catch (error) {
+      log.warning('Failed to remove study note links after delete: $error');
+    }
+  }
 
   static const appRootDirectoryPrefix = 'Saber';
 
@@ -395,10 +440,14 @@ class FileManager {
     final fromFile = getFile(fromPath);
     final toFile = getFile(toPath);
     await _createFileDirectory(toPath);
+    final didMove = fromFile.existsSync();
     if (fromFile.existsSync()) {
       await fromFile.rename(toFile.path);
     } else {
       log.warning('Tried to move non-existent file from $fromPath to $toPath');
+    }
+    if (didMove) {
+      await _syncStudyLinksAfterMove(fromPath, toPath);
     }
 
     syncer.uploader.enqueueRel(fromPath);
@@ -447,8 +496,12 @@ class FileManager {
     filePath = _sanitisePath(filePath);
 
     final file = getFile(filePath);
-    if (!file.existsSync()) return;
+    if (!file.existsSync()) {
+      await _syncStudyLinksAfterDelete(filePath);
+      return;
+    }
     await file.delete();
+    await _syncStudyLinksAfterDelete(filePath);
 
     if (alsoUpload) syncer.uploader.enqueueRel(filePath);
 
@@ -512,6 +565,16 @@ class FileManager {
         directoryPath.substring(0, directoryPath.lastIndexOf('/') + 1) +
         newName;
     await directory.rename(documentsDirectory + newPath);
+    try {
+      await StudyNoteLinkService.instance.renameNotePathPrefix(
+        directoryPath,
+        newPath,
+      );
+    } catch (error) {
+      log.warning(
+        'Failed to update study note links after directory move: $error',
+      );
+    }
 
     for (final child in children) {
       _renameReferences(directoryPath + child, newPath + child);

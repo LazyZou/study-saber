@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +8,7 @@ import 'package:saber/study/ai/study_ai_settings_page.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/knowledge/knowledge_detail_page.dart';
+import 'package:saber/study/notes/study_related_notes_card.dart';
 import 'package:saber/study/questions/question_list_page.dart'
     show studyQuestionTypeLabel;
 import 'package:saber/study/widgets/study_markdown.dart';
@@ -557,6 +557,12 @@ class _QuestionDetailPageState extends State<QuestionDetailPage> {
                   ],
                 ),
               ),
+            ),
+            const SizedBox(height: 14),
+            StudyRelatedNotesCard(
+              dataLayer: widget.dataLayer,
+              itemType: StudyNoteItemType.question,
+              itemId: question.id,
             ),
             const SizedBox(height: 10),
             Padding(

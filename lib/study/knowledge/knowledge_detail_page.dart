@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/study/data/study_data_layer.dart';
+import 'package:saber/study/notes/study_related_notes_card.dart';
 import 'package:saber/study/widgets/study_markdown.dart';
 import 'package:study_core/study_core.dart';
 
@@ -222,6 +223,12 @@ class _KnowledgeDetailPageState extends State<KnowledgeDetailPage> {
                       ],
                     ),
                   ),
+                ),
+                const SizedBox(height: 14),
+                StudyRelatedNotesCard(
+                  dataLayer: widget.dataLayer,
+                  itemType: StudyNoteItemType.knowledgePoint,
+                  itemId: point.id,
                 ),
                 const SizedBox(height: 14),
                 Card(

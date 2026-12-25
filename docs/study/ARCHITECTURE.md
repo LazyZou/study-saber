@@ -10,6 +10,8 @@
 >
 > **交付后修复 3（2026-12-25）**：用户 Windows 版导入 PDF 笔记后点左上角保存图标无反应、也找不到返回主界面入口，且每次启动弹出“帮我们改善程序”提示。已定位：`D:\DSH\STU`（包括构建产物 Release 目录与 `saber.exe`）继承了 **Low Mandatory Label**，资源管理器启动的 Saber 进程实测为 Low Integrity（`0x1000`），无法写入正常的 `Documents\Saber` 笔记目录和 Roaming 偏好文件；原 Saber 编辑器保存失败时在 release 下静默返回，SaveIndicator 保持“保存”图标而不会变成返回箭头。已把 Windows Release bundle 递归设为 **Medium** 完整性标签（实测 Explorer 启动进程为 `0x2000`）；并在 release 构建关闭自动 Sentry 同意弹窗、让新安装默认拒绝错误上报（设置页仍可手动开启）。详见第 6.6 节。
 
+> **v1.4 学习库笔记关联（2026-12-25 用户确认）**：新增“学习库 → 可编辑 Saber 笔记”的关联能力：首页统一混合选择器/知识库与题库列表多选生成标准 `.sbn2` 笔记、已有笔记菜单“插入学习库引用”、知识点与题目详情“关联笔记”、编辑器“学习库关联”来源列表、FileManager 重命名/移动/删除联动。关联存于学习库 SQLite v2 的 `study_note_links` 表；公式转 PNG 内嵌于 Quill 图片 embed，其余为可编辑富文本；**不改 `.sbn2` 格式版本、手写/PDF/同步引擎或 JSON schema 1.0，不写 AI 解析**。详见第 11 节。
+
 ## 1. 上游基线与个人分支
 
 - 上游仓库：<https://github.com/saber-notes/saber>
@@ -128,7 +130,7 @@ packages/study_core/
   lib/study_core.dart                   # 公开导出
   lib/src/data/study_models.dart        # KnowledgePoint/Question/PersonalLink/AiGeneration 等
   lib/src/data/study_database.dart      # StudyStoragePaths、打开数据库/迁移
-  lib/src/data/study_migrations.dart    # user_version 1 与表/索引
+  lib/src/data/study_migrations.dart    # user_version 2（v1 建表 + v2 note_links）与表/索引
   lib/src/data/study_repository.dart    # 读取、反查、手动/AI 关联写入、AI 生成保存与采纳
   lib/src/data/study_asset_store.dart   # 附件内容寻址、哈希校验
   lib/src/formats/*                     # Schema/语义校验、导入预览、原子导入/导出
@@ -146,11 +148,11 @@ docs/study/
 
 ### 5.2 SQLite 与存储
 
-- `PRAGMA user_version = 1`，每次连接 `PRAGMA foreign_keys = ON`；`StudyMigrations` 当前只有 `_createVersion1`，未知版本/降级抛 `StateError`；`study_schema_migrations` 记录版本与时间。
+- `PRAGMA user_version = 2`，每次连接 `PRAGMA foreign_keys = ON`；`StudyMigrations` 按顺序执行 `_createVersion1` 与 `_createVersion2`（新增 `study_note_links`），未知版本/降级抛 `StateError`；`study_schema_migrations` 记录版本与时间。
 - 数据目录（数据库 `study.db`，附件目录 `assets/`，独立于 Saber 笔记与笔记资产）：
   - 非 Windows 平台：`getApplicationSupportDirectory()/study`。
   - Windows：由 `StudyStorageResolver` 先调用应用支持目录（`%APPDATA%\com.adilhanney\Saber\study`）检查是否已有 `study.db`；**已有则继续使用该旧目录**（若旧目录不可写则停止初始化并提示，避免悄悄打开空白书库）。没有旧库时优先使用 `%USERPROFILE%\AppData\LocalLow\Saber\study`（Low/Medium/High 完整性进程都可写，且稳定不随启动权限切换）；随后依次尝试 `%LOCALAPPDATA%\Saber\study`、应用支持目录、`%TEMP%\Saber\study`；每个候选都先创建目录并写入/删除探针文件验证可写性。全部失败时抛出含中文说明与已尝试路径的 `StudyStorageException`。Windows 默认改用 LocalLow 是为了兼容本机发布进程以 Low Integrity 启动、无法写 Roaming AppData 的问题；原版路径只作为已有数据兼容。
-- 表：`knowledge_points`（年级/学科索引，引用 ID 列表为 JSON 文本）、`question_papers`、`questions`（`question_order`、`knowledge_point_ids_json`、`paper_id` 外键）、`question_kp_links`（`(question_id, knowledge_point_id)` 主键；`source` imported/manual/ai；`status` suggested/confirmed/ignored；reason/confidence/时间；CHECK imported/manual 必须 confirmed；知识点 ID 不设外键以保留未知引用）、`study_assets`（SHA-256、MIME、字节数、相对路径）、`ai_generations`（题目、模型、提示词版本、生成时间、原始/解析结果、建议 JSON、`insufficient_basis`、`adopted`；部分唯一索引每题最多一条 adopted；**不存 API Key**）。
+- 表：`knowledge_points`（年级/学科索引，引用 ID 列表为 JSON 文本）、`question_papers`、`questions`（`question_order`、`knowledge_point_ids_json`、`paper_id` 外键）、`question_kp_links`（`(question_id, knowledge_point_id)` 主键；`source` imported/manual/ai；`status` suggested/confirmed/ignored；reason/confidence/时间；CHECK imported/manual 必须 confirmed；知识点 ID 不设外键以保留未知引用）、`study_assets`（SHA-256、MIME、字节数、相对路径）、`ai_generations`（题目、模型、提示词版本、生成时间、原始/解析结果、建议 JSON、`insufficient_basis`、`adopted`；部分唯一索引每题最多一条 adopted；**不存 API Key**）、`study_note_links`（`note_path`、`item_type` knowledge_point/question、`item_id`、`created_at`；复合主键；`idx_study_note_links_item`；无外键以允许保留缺失来源）。
 
 ### 5.3 导入/导出与个人数据语义
 
@@ -327,3 +329,44 @@ flutter test --no-pub test/study -r expanded
 1. 在 Windows 桌面与 Android 手机/平板实际安装最终产物，按第 8 节走查知识库/题库/导入导出/答案显隐/关联/AI 设置与真实模型请求，并回归原 Saber 手写、Quill、马克笔多色、PDF 导入查看、笔记导入导出、同步。
 2. 清理或记录阶段 0 自动化基线（SBN golden 环境、SBA Windows 清理、Ghostscript），把根项目测试全绿作为后续质量门槛。
 3. 评估可选性能优化（SQL/FTS 下推、AI 标记批量查询、字体子集/包体优化）与真实服务适配（Azure/不同 OpenAI 兼容服务的额外参数）。
+
+---
+
+## 11. 学习库笔记关联（v1.4，2026-12-25 用户确认）
+
+### 11.1 范围与边界
+
+在用户两轮确认后新增“学习库与笔记关联”：学习库首页统一混合选择器（可按选择顺序同时勾选多个知识点/题目）与知识库/题库列表多选生成**标准可编辑 Saber 笔记**；已有 Saber 笔记的“更多”底部菜单新增“插入学习库引用”和“学习库关联”。笔记中写入的是文字/公式图片快照；关联记录仅在独立 `study.db` 的 `study_note_links` 表中，不写入 `.sbn2` 内容、JSON 导出或同步。**未改变 `.sbn2` 格式版本（仍 19）、手写/PDF/Nextcloud 引擎、学习库 JSON schema 1.0 字段语义**。不自动调用 AI；笔记不写入 AI 生成内容。
+
+### 11.2 新增/修改的主要文件
+
+- `lib/study/notes/study_formula_renderer.dart`：用已捆绑的 `val_latex_flutter`（`Math.tex`）在应用内把行内/独立 LaTeX 渲染为 PNG（`RepaintBoundary.toImage`），带阻塞加载层和逐条进度；渲染失败项以可编辑的转义 `<code>$tex$</code>` 回退。
+- `lib/study/notes/study_image_embed_builder.dart` + `lib/components/canvas/inner_canvas.dart`：`StudyImageEmbedBuilder` 渲染生成笔记的 Quill image embed（PNG data URI）；仅注册此 embed builder，不改变原 Quill/手写/PDF 逻辑。
+- `lib/study/notes/study_note_builder.dart`：`StudyNoteMarkdownBuilder`（标题合法化、长短分页、知识点/题目 Markdown 组装）、`StudyNotePageBuilder`（Markdown→HTML→Quill Delta，公式占位后替换为真实图片 embed）；`lib/study/notes/study_note_generator.dart` 提供可注入 `StudyNotePageBuilder`/`StudyNoteWriter` 的 `StudyNoteGenerator`，生产 writer 通过 `EditorCoreInfo.createEmpty`→`saveToBinary` 写出标准 `.sbn2`，使用 `FileManager.suffixFilePathToMakeItUnique('/标题')` 根目录唯一命名并追加空白页；关联写入失败时删除新笔记。
+- `lib/study/notes/study_note_picker_controller.dart`、`study_note_picker_page.dart`、`study_note_generate_dialog.dart`：混合选择器（搜索、Tab、计数、全选/清空、保留选择顺序）、标题输入、题目答案/解析开关（默认包含）；首页与列表页共用。
+- `lib/study/notes/study_note_link_service.dart`：懒加载共享仓储，供编辑器插入/查看及 FileManager 钩子使用；`testInstance` 可供测试注入。
+- `lib/study/notes/study_note_insertion.dart`、`study_note_links_page.dart`、`study_related_notes_card.dart`：仅追加新页、不修改旧页的插入辅助；笔记侧关联来源页；知识点/题目详情侧关联笔记卡片（打开或清理缺失笔记）。
+- `lib/pages/editor/editor.dart`、`lib/components/toolbar/editor_bottom_sheet.dart`：编辑器菜单两项与插入动作（追加页、记录 `HistoricMultiplePageInsert`、自动保存、写关联、滚动到新页）。
+- `lib/study/study_home.dart`、`lib/study/knowledge/knowledge_list_page.dart`、`lib/study/questions/question_list_page.dart`：首页“学习笔记”卡片、列表页多选生成（按选择顺序）、生成后打开 `/edit?path=...`。
+- `lib/study/knowledge/knowledge_detail_page.dart`、`lib/study/questions/question_detail_page.dart`：嵌入 `StudyRelatedNotesCard`。
+- `lib/data/file_manager/file_manager.dart`：`moveFile` 重命名 `.sbn2/.sbn` 笔记时更新关联路径，`deleteFile` 清理关联，`renameDirectory` 按路径前缀更新关联；资产/预览文件不触发；钩子异常仅警告不阻断文件操作。
+- `lib/data/editor/editor_core_info.dart`：新增生产工厂 `createEmpty` 包装原 `@visibleForTesting` 构造器。
+- `packages/study_core`：`StudyDatabase.currentVersion=2`；`study_note_links` 表/索引（复合主键、CHECK item_type、无外键）；模型 `StudyNoteItemType`/`StudyNoteReference`/`StudyNoteLink`；仓储 `addNoteLinks`/`getNoteLinks`/`getLinksForItem`/`renameNotePath`/`renameNotePathPrefix`/`deleteNoteLinks`/`deleteNoteLinksPrefix`；v1→v2 迁移保留旧数据。
+- `pubspec.yaml`/`pubspec.lock`：仅将锁文件中已有的 `markdown 7.4.0`、`flutter_quill_delta_from_html 1.5.3`、`val_latex_flutter 1.0.0` 从传递依赖提升为直接依赖；官方 pub.dev 来源，无新下载的外部仓库/本地路径。
+- 新增测试：`packages/study_core/test/study_note_links_test.dart`、修改 `study_database_test.dart`；`test/study/study_note_builder_test.dart`（9）、`study_note_integration_test.dart`（9）、`study_note_formula_renderer_test.dart`（1）、`study_note_editor_menu_test.dart`（1）、`study_note_test_support.dart`（辅助）。
+
+### 11.3 数据与交互细节
+
+- `study_note_links(note_path,item_type,item_id,created_at)`：主键 `(note_path,item_type,item_id)`；`item_type` 仅 `knowledge_point`/`question`；`note_path` 不带扩展名（如 `/标题`）；记录可指向已不存在的条目/笔记（便于清理并展示缺失）；`addNoteLinks` 幂等且输入去重；`getNoteLinks` 按创建时间/类型/ID 稳定排序，`getLinksForItem` 按笔记路径排序；重命名/前缀移动/删除语义及边界由 core 测试覆盖。笔记内容更新不会自动刷新快照。
+- 首页选择器与列表多选生成的题目解析开关：知识点始终写标题、摘要、正文；题目写题干、选项，开关默认打开时追加 `**原答案：**` 与 `**原解析：**`（有则写）；不读 `personal` 中的 AI 生成/建议。标题留空默认“学习笔记”；分页每页约 20 行/1200 字符，每项首行新起页，续页加 `（续）` 引用行；生成新笔记后自动加一个空白文字页。公式图片用 PNG data URI 存入 Quill Delta；公式数量多时生成会显示逐条渲染进度，单个失败不静默丢失源内容。
+- 已有笔记插入：菜单在 `EditorBottomSheet` 顶部“学习库笔记”区；选完后 `buildPagesForReferences` 取当前 DB 内容 → 通过 `appendStudyNotePages` 在原页后追加内容页与空白页 → 写入 `HistoricMultiplePageInsert` 和历史、自动保存、记录 `study_note_links`。只读笔记禁用“插入学习库引用”。在笔记编辑器中“学习库关联”打开 `StudyNoteLinksPage`（自建数据层，关闭时释放），可跳转知识点/题目详情。
+- 详情联动：`StudyRelatedNotesCard` 读 `getLinksForItem`；文件存在（`.sbn2` 或旧 `.sbn`）则 `context.push('/edit?path=...')` 打开，返回后刷新；文件缺失提示并可“清理关联”（删除该缺失路径全部关联）。FileManager 的应用内重命名/移动/删除调用 `StudyNoteLinkService` 更新/删除关联；外部直接操作文件系统可能留缺失项，可通过卡片清理。
+
+### 11.4 验证记录（2026-12-25）
+
+- `study_core`：`dart format` 无变化；`dart analyze` → **No issues found!**；`dart test -r expanded` → **77 项通过**（原 57 + 数据库新增 3 + note_links 17）。
+- Flutter 学习库：`flutter test --no-pub test/study` → **86 项通过**；新增文件测试覆盖：混合选择顺序/搜索/清空、Picker 返回值/开关、首页生成并打开、知识库/题库列表多选生成、题目答案解析开关、AI 字段不进笔记、空选择报错、公式真实 PNG 渲染（校验 PNG 魔数）与失败回退、Quill image embed 实际渲染无异常、生成 `.sbn2` 被 `EditorCoreInfo` 读回、关联落库/反查、追加页不改旧页、详情关联笔记/缺失清理、编辑器“学习库关联”页跳转详情、FileManager 重命名/移动/删除同步关联、编辑器菜单回调。新增测试代码保留 `FileManager.documentsDirectory` 临时目录、测试仓储注入，不触碰用户真实数据。
+- 改动文件 `flutter analyze --no-pub ...` 无 error/warning（132 条既有风格 info 等，返回码 1）；`dart format` 通过。根项目代表性原有测试 30 项：29 通过，1 项 `test/fm_write_stream_test.dart: FileManager file write stream system directory watch` 失败（预期 `/test` 实际为绝对临时路径），与本次变更无关，属既有环境/基线问题；完整根项目测试未重跑至全绿。
+- 构建/产物（2026-12-25 笔记关联版）：Windows `flutter build windows --release --no-pub` 退出码 0（`Building Windows application... 227.2s`），`build/windows/x64/runner/Release` 经 robocopy 镜像到 `lastRealease/Saber-Study-Windows-x64` 并重新压缩为 `Saber-Study-Windows-x64.zip`（27,645,283 字节，SHA-256 `ced2a256710ede54fb2654d18fd28b5eacf9cf8e6d41731b0a04945b31ee94e9`）；`saber.exe` 82,944 字节（SHA-256 `4db7cb6da6dc1420b10304ce8d7ed67d81db840bab51977fca57d390372c7021`），`data/app.so` 29,049,816 字节（SHA-256 `9a070972821cad917fcb0bdc34dfe9556ccfaf87854032b129f4801a8001af45`）。`lastRealease` 目录/EXE/ZIP 已递归设置 Medium Integrity Label。Android `flutter build apk --release --no-pub` 最终退出码 0（`Running Gradle task 'assembleRelease'... 278.7s`，`✓ Built ... app-release.apk (158.8MB)`），APK **166,552,053 字节**，SHA-256 `96bb0a2cbb71bc3242b52468782a2b9cae98d0d09160d2f4e0a1377758cc63e7`，`apksigner verify --verbose` 通过（v2 true）；已复制到 `lastRealease/Saber-Study-Android.apk` 并更新 `SHA256SUMS.txt`。完整最新校验值以 `lastRealease/SHA256SUMS.txt` 为准。
+- Android 本机构建环境备注：Gradle 官方 wrapper 下载在本机报 PKIX 证书错误，遵循既有做法临时把 `android/gradle/wrapper/gradle-wrapper.properties` 指向本地 `.toolchain/downloads/gradle-9.5.0-all.zip`、`toolchainVendor` 设为 `MICROSOFT`，构建退出时已恢复上游值（`https://services.gradle.org/.../gradle-9.5.0-all.zip`、`JETBRAINS`）；首次构建因 `flutter pub get --offline` 重新生成的、被 `.gitignore` 忽略的 `android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java` 带入了开发依赖 `integration_test` 的 `IntegrationTestPlugin` 而 `compileReleaseJavaWithJavac` 报包不存在；恢复不含开发插件的生成注册文件后用 `--no-pub` 构建成功。此为环境/生成物问题，不涉及源码逻辑，生成注册文件不入版本库（`flutter pub get` 后再构建可能需要再次处理）。
+- **未人工验证**：真实 Windows/Android 界面中公式图片的视觉尺寸/对齐（行内公式高度、独立公式换行）、点击删除图片、键盘编辑、滚动保存重开、大资料多页实际外观；真实设备文件选择/安全存储/真实 AI 服务；原 Saber 手写/PDF/同步完整回归。自动化只能证明结构、DOM/Widget 与渲染无异常，不能替代上述人工验收。
