@@ -9,6 +9,7 @@ import 'package:saber/pages/home/browse.dart';
 import 'package:saber/pages/home/recent_notes.dart';
 import 'package:saber/pages/home/settings.dart';
 import 'package:saber/pages/home/whiteboard.dart';
+import 'package:saber/study/study_home.dart';
 
 class HomePage extends StatefulWidget {
   const new({super.key, required this.subpage, required this.path});
@@ -22,11 +23,13 @@ class HomePage extends StatefulWidget {
   static const recentSubpage = 'recent';
   static const browseSubpage = 'browse';
   static const whiteboardSubpage = 'whiteboard';
+  static const studySubpage = 'study';
   static const settingsSubpage = 'settings';
   static const List<String> subpages = [
     recentSubpage,
     browseSubpage,
     whiteboardSubpage,
+    studySubpage,
     settingsSubpage,
   ];
 }
@@ -64,6 +67,7 @@ class _HomePageState extends State<HomePage> {
         child: switch (widget.subpage) {
           HomePage.browseSubpage => BrowsePage(path: widget.path),
           HomePage.whiteboardSubpage => const Whiteboard(),
+          HomePage.studySubpage => const StudyHomePage(),
           HomePage.settingsSubpage => const SettingsPage(),
           _ => const RecentPage(),
         },

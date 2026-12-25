@@ -69,6 +69,16 @@ abstract class HomeRoutes {
       ),
     ),
     HomeRoute._(
+      _homeFunction({'subpage': HomePage.studySubpage}),
+      destination: NavigationDestination(
+        label: '学习库',
+        icon: const AdaptiveIcon(
+          icon: Icons.school,
+          cupertinoIcon: CupertinoIcons.book,
+        ),
+      ),
+    ),
+    HomeRoute._(
       _homeFunction({'subpage': HomePage.settingsSubpage}),
       destination: NavigationDestination(
         label: t.home.tabs.settings,

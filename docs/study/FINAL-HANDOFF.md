@@ -12,6 +12,10 @@
 
 > v1.4 新增（2026-12-25，用户确认）：**学习库笔记关联**——学习库首页混合多选或知识库/题库列表多选生成可编辑 `.sbn2` 笔记；已有笔记编辑器菜单“插入学习库引用”追加到末尾新文字页；笔记与知识点/题目双向查看/跳转；公式转 PNG 内嵌、其余文字可编辑；关联存独立 SQLite v2 `study_note_links`；不改 `.sbn2` 格式、手写/PDF/同步/JSON schema 1.0；不写 AI 解析。最新自动化：`study_core` **77 项**、学习库 Flutter **86 项**通过；详见本文第 11 节与 `ARCHITECTURE.md` 第 11 节。
 
+> v1.5 入口调整（2026-12-25，用户要求）：学习库从设置页入口提升为**首页主导航一级标签“学习库”**（手机底部导航/桌面左侧导航/Linux 顶栏，与“白板”同级，`/home/study`），点击直接进入学习库；设置页快捷入口与 `/study` 路由保留。`lib/pages/home/home.dart` 新增 `HomePage.studySubpage='study'` 与 `StudyHomePage` 分支；`lib/data/routes.dart` 在“白板”和“设置”之间新增“学习库”目的地，5 个目的地与 `HomePage.subpages` 顺序一致；新增 `test/home_study_tab_test.dart`。原有首屏/白板/设置/浏览索引不变，白板未保存退出检查仍只针对白板。
+>
+> v1.5 验证/重建：新增导航/路由相关测试共 **6 项通过**（`home_study_tab_test`、`home_subpage_transition_test`、`routes_test`）；改动文件 `flutter analyze` 无 error/warning。Windows 重建 299.6s，产物 `saber.exe` 不变、`data/app.so` SHA-256 `ba8158…7dcaa`、ZIP SHA-256 `0db86a…70b9a`；Android 重建 `assembleRelease` 410.5s，APK **166,552,245 字节**，SHA-256 `0fb8b9c34d53c688dadc606df62a2a5a770509285ecd3b34ea0ed91391575e5d`（v2 通过）；`lastRealease/SHA256SUMS.txt` 已更新。真实 Windows/Android GUI 点击“学习库”标签的视觉/触控体验仍需用户手动确认；根项目既有 golden 因新增导航标签可能产生预期截图差异，未重跑全量 golden。
+
 ## 1. 交付结论
 
 - 已完成阶段 3（题库界面）、阶段 4（应用内 AI）和阶段 5（集成与交付），并按用户要求做了可行的前置优化（导入大小前置检查、知识库/题库导入导出与文件服务统一）。
@@ -173,4 +177,4 @@ flutter build apk
 - Flutter：`flutter test --no-pub test/study` **86 项通过**（新增 9 项 builder、9 项 integration、1 项真实公式 PNG 渲染、1 项编辑器菜单）；`flutter analyze` 对改动文件无 error/warning（项目 info 级 lint 仍存在）。核心生成路径在临时目录用真实 `EditorCoreInfo` 序列化与读回验证；公式使用真实 `val_latex_flutter` 渲染并校验 PNG 头；单元/Widget 测试使用临时 SQLite/临时目录，不碰真实用户数据。
 - 未人工验证：真实 GUI 中公式图片视觉大小/行内对齐/深色模式、删除/编辑图片、滚动、保存后重开、大资料多页排版；Android 真机触控/文件选择、Windows 真实图形界面完整交互、真实 AI 服务；原 Saber 手写/PDF/同步人工回归仍待用户执行。相关验收缺口不因自动化通过而关闭。
 - 已知边界：不修改 `.sbn2` 格式版本；图片公式不可编辑；不支持自动更新已引用快照；无批量删除知识点/题目功能；关联表不设外键；缺失笔记需手动清理；应用内改名/移动依赖 FileManager 钩子；长内容分页为启发式（按行数/字符估算），实际页高样式可能需手动调整。
-- 本次构建后的 Windows/Android 产物与哈希见 `lastRealease/SHA256SUMS.txt`（Windows `saber.exe` 保持 `4db7cb…c7021`；`data/app.so` 29,049,816 字节 `9a0709…af45`；`Saber-Study-Windows-x64.zip` 27,645,283 字节 `ced2a2…94e9`；Android APK **166,552,053 字节**，SHA-256 `96bb0a2cbb71bc3242b52468782a2b9cae98d0d09160d2f4e0a1377758cc63e7`，v2 签名通过）。Windows 重建日志 `.toolchain/logs/25-note-build-windows.log`（退出码 0，227.2s）；Android `.toolchain/logs/25-note-build-android.log`（最终退出码 0，`assembleRelease` 278.7s，Flutter 显示 158.8MB）。本机 Android 构建使用了既有 Gradle 本地包/MICROSOFT JDK 临时覆盖（已恢复上游属性），并恢复被 `flutter pub get` 带入开发依赖 `integration_test` 的忽略生成文件 `GeneratedPluginRegistrant.java` 后成功；详见 `ARCHITECTURE.md` 第 11.4 节。APK 与 Windows 产物已放入 `lastRealease/` 并设 Medium 标签，重新生成 `SHA256SUMS.txt`；旧版 APK 哈希（181b06…）仅代表历史版本。
+- v1.4 构建值（已被 v1.5 首页入口重建覆盖；最新值见顶部 v1.5 验证/重建与 `lastRealease/SHA256SUMS.txt`）：Windows/Android 产物与哈希当时记录为 `saber.exe` `4db7cb…c7021`、`data/app.so` `9a0709…af45`、ZIP `ced2a2…94e9`，APK **166,552,053 字节** `96bb0a…63e7`；Windows 日志 `.toolchain/logs/25-note-build-windows.log`，Android `.toolchain/logs/25-note-build-android.log`。本机 Android 构建使用了既有 Gradle 本地包/MICROSOFT JDK 临时覆盖（已恢复上游属性），并恢复被 `flutter pub get` 带入开发依赖 `integration_test` 的忽略生成文件 `GeneratedPluginRegistrant.java` 后成功；详见 `ARCHITECTURE.md` 第 11.4 节。旧版 APK 哈希（181b06…）仅代表历史版本。

@@ -8,14 +8,14 @@
 
 - **已实现**：知识库、题库、应用内 AI、导入预览/写入、导出、Windows/Android 适配、JSON 格式与示例、两份 AI 技能；**学习库与笔记关联**（混合多选生成可编辑笔记、已有笔记插入引用、公式转图片、双向关联查看/跳转、关联随重命名/移动/删除同步）。
 - **自动化**：`study_core` **77 项通过**；学习库 Flutter 测试 **86 项通过**（含新增笔记关联 builder/integration/公式真实渲染/编辑器菜单测试）；代表性原 Saber 测试 30 项中 29 项通过（`fm_write_stream_test` 目录监听 1 项既有环境失败）；`study_core` `dart analyze` 无问题，改动文件 `flutter analyze` 无 error/warning。
-- **构建**：Windows 与 Android 笔记关联版发布产物均已重建成功（Windows `flutter build windows --release --no-pub` 227.2s；Android `flutter build apk --release --no-pub` 成功，APK 约 158.8 MiB / 166,552,053 字节，v2 签名通过；最终产物及校验值见下文“发布产物”）。
+- **构建**：Windows 与 Android 最新版（首页“学习库”一级入口 + 笔记关联）发布产物均已重建成功（Windows `flutter build windows --release --no-pub` 299.6s；Android `flutter build apk --release --no-pub` 成功，APK 约 158.8 MiB / 166,552,245 字节，v2 签名通过；最终产物及校验值见下文“发布产物”）。
 - **未验证/限制**：本环境没有可用 Android 真机或模拟器，Windows 自动化代理未进行真实 GUI 点击验收；**真实手机安装/文件选择、真实 OpenAI 兼容服务请求、真实 Windows/Android 安全存储的系统级持久化、原 Saber 手写/打字/PDF/同步完整人工回归尚未完成**。根项目原有自动化基线仍有已知 golden/文件占用/缺 Ghostscript 项未解决。详见 [docs/study/ARCHITECTURE.md](docs/study/ARCHITECTURE.md) 与 [FINAL-HANDOFF.md](docs/study/FINAL-HANDOFF.md)。
 
 ## 功能概览
 
 ### 学习库入口
 
-打开 Saber → 设置页顶部“学习库”，或直接进入 `/study` 路由。首页展示知识库、题库、AI 设置、学习笔记四张卡片与本地数量。
+打开 Saber → **首页主导航栏的“学习库”标签**（与“白板”同级：手机底部导航、桌面左侧导航或 Linux 顶栏；路由 `/home/study`），点击直接进入学习库。设置页顶部的“学习库”快捷入口与 `/study` 路由仍然保留。学习库首页展示知识库、题库、AI 设置、学习笔记四张卡片与本地数量。
 
 ### 知识库
 
@@ -74,7 +74,7 @@ icacls "<解压后的 Release 目录>" /setintegritylevel (OI)(CI)M /T /C /Q
 lastRealease/
   Saber-Study-Windows-x64/       # 完整可运行目录，直接运行 saber.exe
   Saber-Study-Windows-x64.zip    # 同一 Windows 目录的压缩包
-  Saber-Study-Android.apk        # Android 安装包（166,552,053 字节，约 158.8 MiB）
+  Saber-Study-Android.apk        # Android 安装包（166,552,245 字节，约 158.8 MiB）
   SHA256SUMS.txt
 ```
 
@@ -82,9 +82,9 @@ lastRealease/
 - Android APK 由于超过常见的单文件 Git 托管限制（约 157 MB），请通过交付的 `lastRealease` 目录、Git 仓库 Releases 或 Git LFS 分发。
 - 最终构建校验值（2026-12-25）：
   - Windows `saber.exe`：82,944 字节，SHA-256 `4db7cb6da6dc1420b10304ce8d7ed67d81db840bab51977fca57d390372c7021`
-  - Windows `data/app.so`：29,049,816 字节，SHA-256 `9a070972821cad917fcb0bdc34dfe9556ccfaf87854032b129f4801a8001af45`
-  - Windows `Saber-Study-Windows-x64.zip`：27,645,283 字节，SHA-256 `ced2a256710ede54fb2654d18fd28b5eacf9cf8e6d41731b0a04945b31ee94e9`
-  - Android APK：166,552,053 字节，SHA-256 `96bb0a2cbb71bc3242b52468782a2b9cae98d0d09160d2f4e0a1377758cc63e7`（v2 签名通过，三 ABI：arm64-v8a / armeabi-v7a / x86_64）
+  - Windows `data/app.so`：29,049,816 字节，SHA-256 `ba8158f561f708e29e6075f0216fd574eaa34a8200d4cb6655353ebdd247dcaa`
+  - Windows `Saber-Study-Windows-x64.zip`：27,645,261 字节，SHA-256 `0db86a7a6fda1bc4e44db0fb5fc904065eca8c2dbeb1a51f0f4761ae59570b9a`
+  - Android APK：166,552,245 字节，SHA-256 `0fb8b9c34d53c688dadc606df62a2a5a770509285ecd3b34ea0ed91391575e5d`（v2 签名通过，三 ABI：arm64-v8a / armeabi-v7a / x86_64）
 
 > 如果你只收到 Git 仓库本身而没有 `lastRealease/`，请向仓库维护者索取发布产物，或从源码按下方步骤构建。
 
