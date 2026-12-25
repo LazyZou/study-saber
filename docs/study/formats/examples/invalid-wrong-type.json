@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.0",
+  "type": "knowledge_base",
+  "knowledge_points": [
+    {
+      "id": "MATH-G7-UP-0103",
+      "grade": "七年级",
+      "subject": "数学",
+      "textbook_version": "人教版",
+      "volume": "上册",
+      "chapter_path": [
+        "第一章 有理数",
+        "1.2 有理数"
+      ],
+      "title": "有理数及其分类",
+      "summary": "认识正数、负数、零，以及有理数的两种分类方式。",
+      "content": "### 有理数\n\n整数和分数统称为**有理数**。\n\n按符号分类：正有理数、$0$、负有理数。\n\n$$\\mathbb{Q}=\\left\\{\\frac{p}{q}\\mid p,q\\in\\mathbb{Z},\\ q\\ne 0\\right\\}$$",
+      "keywords": [
+        "有理数",
+        "正数",
+        "负数",
+        "分类"
+      ],
+      "difficulty": "2",
+      "prerequisite_ids": [],
+      "related_ids": [
+        "MATH-G7-UP-0201"
+      ],
+      "source": "人教版七年级上册 p.6"
+    },
+    {
+      "id": "MATH-G7-UP-0201",
+      "grade": "七年级",
+      "subject": "数学",
+      "textbook_version": "人教版",
+      "volume": "上册",
+      "chapter_path": [
+        "第一章 有理数",
+        "1.3 有理数的加减法",
+        "1.3.1 有理数的加法"
+      ],
+      "title": "有理数的加法",
+      "summary": "掌握同号、异号两数相加以及一个数与零相加的法则。",
+      "content": "### 加法法则\n\n同号两数相加，取相同的符号，并把绝对值相加。\n\n异号两数相加，取绝对值较大的加数的符号，并用较大的绝对值减去较小的绝对值。\n\n$$a+b=b+a$$",
+      "keywords": [
+        "有理数",
+        "加法",
+        "数轴",
+        "绝对值"
+      ],
+      "difficulty": 2,
+      "prerequisite_ids": [
+        "MATH-G7-UP-0103"
+      ],
+      "related_ids": [],
+      "source": "人教版七年级上册 p.18"
+    }
+  ],
+  "assets": {}
+}

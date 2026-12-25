@@ -1,0 +1,18 @@
+name: study_core
+description: Pure Dart data layer and JSON formats for Saber's local study library.
+publish_to: none
+version: 1.0.0
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  crypto: ^3.0.6
+  json_schema: 5.2.3
+  path: ^1.9.1
+  sqflite_common: 2.5.19
+  sqflite_common_ffi: 2.3.7+1
+  sqlite3: 2.9.4
+
+dev_dependencies:
+  test: ^1.25.0

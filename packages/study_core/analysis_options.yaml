@@ -1,0 +1,12 @@
+# Keep the pure Dart core independent from Saber's Flutter analysis includes.
+analyzer:
+  language:
+    strict-casts: false
+    strict-inference: false
+linter:
+  rules:
+    - cancel_subscriptions
+    - close_sinks
+    - directives_ordering
+    - prefer_single_quotes
+    - unawaited_futures

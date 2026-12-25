@@ -1,0 +1,3 @@
+# The bundled SQLite FFI test library is not stable when several test files
+# load it concurrently in separate isolates on Windows. Run test files serially.
+concurrency: 1

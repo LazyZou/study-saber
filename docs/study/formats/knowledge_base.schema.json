@@ -1,0 +1,109 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://study.saber.local/schema/knowledge-base-1.0.json",
+  "title": "Saber Study · 知识库 1.0",
+  "description": "知识库 JSON 的正式格式。根对象及所有核心对象均采用严格模式，未定义字段会被拒绝。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "type", "knowledge_points"],
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "description": "格式版本；当前仅支持 1.0。"
+    },
+    "type": {
+      "const": "knowledge_base",
+      "description": "文件类型标识。"
+    },
+    "knowledge_points": {
+      "type": "array",
+      "description": "知识点列表；可以是空数组，用于导出空知识库。",
+      "items": {"$ref": "#/definitions/knowledgePoint"}
+    },
+    "assets": {
+      "type": "object",
+      "description": "可选的顶层附件表，键为资源 ID，值为自包含的位图数据；省略时等同于空对象。",
+      "maxProperties": 200,
+      "propertyNames": {"$ref": "#/definitions/idString"},
+      "additionalProperties": {"$ref": "#/definitions/asset"}
+    }
+  },
+  "definitions": {
+    "idString": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "description": "稳定 ID：ASCII 字母或数字开头，其后仅允许字母、数字、点、下划线和连字符。"
+    },
+    "nonBlankString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "至少包含一个非空白字符的字符串。"
+    },
+    "idArray": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/definitions/idString"}
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mime", "data_base64"],
+      "properties": {
+        "mime": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"],
+          "description": "仅支持常见位图；不支持 PDF、SVG 或可执行内容。"
+        },
+        "data_base64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 11184812,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "description": "标准 Base64（带填充、无空白），解码后最大 8 MiB；文件头必须与 mime 一致。"
+        }
+      }
+    },
+    "knowledgePoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "grade", "subject", "title", "content"],
+      "properties": {
+        "id": {"$ref": "#/definitions/idString"},
+        "grade": {"$ref": "#/definitions/nonBlankString"},
+        "subject": {"$ref": "#/definitions/nonBlankString"},
+        "textbook_version": {"$ref": "#/definitions/nonBlankString"},
+        "volume": {"$ref": "#/definitions/nonBlankString"},
+        "chapter_path": {
+          "type": "array",
+          "description": "有序章节路径；空数组合并为省略。",
+          "items": {"$ref": "#/definitions/nonBlankString"}
+        },
+        "title": {"$ref": "#/definitions/nonBlankString"},
+        "summary": {"$ref": "#/definitions/nonBlankString"},
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Markdown 正文；公式使用 $...$ 或 $$...$$。"
+        },
+        "keywords": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"$ref": "#/definitions/nonBlankString"}
+        },
+        "difficulty": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "prerequisite_ids": {"$ref": "#/definitions/idArray"},
+        "related_ids": {"$ref": "#/definitions/idArray"},
+        "asset_ids": {"$ref": "#/definitions/idArray"},
+        "source": {"$ref": "#/definitions/nonBlankString"}
+      }
+    }
+  }
+}

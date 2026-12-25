@@ -1,0 +1,234 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://study.saber.local/schema/question-bank-1.0.json",
+  "title": "Saber Study · 题库 1.0",
+  "description": "题库 JSON 的正式格式。根对象及所有核心对象均采用严格模式，未定义字段会被拒绝。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "type", "papers", "questions"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "type": {"const": "question_bank"},
+    "papers": {
+      "type": "array",
+      "description": "试卷列表。非空题库至少需要一张试卷；空题库导出时可以为空数组。",
+      "items": {"$ref": "#/definitions/paper"}
+    },
+    "questions": {
+      "type": "array",
+      "description": "题目列表；每题的 paper_id 必须引用本文件的 papers。",
+      "items": {"$ref": "#/definitions/question"}
+    },
+    "assets": {
+      "type": "object",
+      "description": "可选的顶层附件表，键为资源 ID，值为自包含的位图数据。",
+      "maxProperties": 200,
+      "propertyNames": {"$ref": "#/definitions/idString"},
+      "additionalProperties": {"$ref": "#/definitions/asset"}
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {"questions": {"minItems": 1}},
+        "required": ["questions"]
+      },
+      "then": {
+        "properties": {"papers": {"minItems": 1}}
+      }
+    }
+  ],
+  "definitions": {
+    "idString": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "nonBlankString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "idArray": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/definitions/idString"}
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mime", "data_base64"],
+      "properties": {
+        "mime": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"]
+        },
+        "data_base64": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 11184812,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        }
+      }
+    },
+    "paper": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "grade", "subject"],
+      "properties": {
+        "id": {"$ref": "#/definitions/idString"},
+        "title": {"$ref": "#/definitions/nonBlankString"},
+        "grade": {"$ref": "#/definitions/nonBlankString"},
+        "subject": {"$ref": "#/definitions/nonBlankString"},
+        "term": {"$ref": "#/definitions/nonBlankString"},
+        "year": {"type": "integer", "minimum": 1},
+        "exam_type": {"$ref": "#/definitions/nonBlankString"},
+        "total_score": {"type": "number", "minimum": 0},
+        "duration_minutes": {"type": "integer", "minimum": 0}
+      }
+    },
+    "option": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "text"],
+      "properties": {
+        "label": {"$ref": "#/definitions/nonBlankString"},
+        "text": {"$ref": "#/definitions/nonBlankString"}
+      }
+    },
+    "personalLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["knowledge_point_id", "source", "status"],
+      "properties": {
+        "knowledge_point_id": {"$ref": "#/definitions/idString"},
+        "source": {"type": "string", "enum": ["manual", "ai"]},
+        "status": {"type": "string", "enum": ["suggested", "confirmed", "ignored"]},
+        "reason": {"type": "string"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "created_at": {"type": "string", "format": "date-time"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {"source": {"const": "manual"}},
+            "required": ["source"]
+          },
+          "then": {
+            "properties": {"status": {"const": "confirmed"}}
+          }
+        }
+      ]
+    },
+    "aiSuggestedLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["knowledge_point_id", "reason", "confidence"],
+      "properties": {
+        "knowledge_point_id": {"$ref": "#/definitions/idString"},
+        "reason": {"$ref": "#/definitions/nonBlankString"},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "aiGeneration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "model",
+        "prompt_version",
+        "generated_at",
+        "raw_response",
+        "answer",
+        "explanation_markdown",
+        "suggested_links",
+        "insufficient_basis",
+        "adopted"
+      ],
+      "properties": {
+        "id": {"$ref": "#/definitions/idString"},
+        "model": {"$ref": "#/definitions/nonBlankString"},
+        "prompt_version": {"$ref": "#/definitions/nonBlankString"},
+        "generated_at": {"type": "string", "format": "date-time"},
+        "raw_response": {"type": "string"},
+        "answer": {"type": "string"},
+        "explanation_markdown": {"type": "string"},
+        "suggested_links": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/aiSuggestedLink"}
+        },
+        "insufficient_basis": {"type": "boolean"},
+        "adopted": {"type": "boolean"}
+      }
+    },
+    "personal": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "导入生成的数据只对全新题目生效；已有题目会保留本机个人数据。",
+      "properties": {
+        "links": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/personalLink"}
+        },
+        "ai_generations": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/aiGeneration"}
+        }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "paper_id", "type", "stem"],
+      "properties": {
+        "id": {"$ref": "#/definitions/idString"},
+        "paper_id": {"$ref": "#/definitions/idString"},
+        "type": {
+          "type": "string",
+          "enum": [
+            "single_choice",
+            "multiple_choice",
+            "true_false",
+            "fill_blank",
+            "short_answer",
+            "calculation",
+            "proof",
+            "application",
+            "other"
+          ]
+        },
+        "section": {"$ref": "#/definitions/nonBlankString"},
+        "order": {"type": "integer", "minimum": 0},
+        "stem": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "items": {"$ref": "#/definitions/option"}
+        },
+        "answer": {"type": "string"},
+        "explanation": {"type": "string"},
+        "knowledge_point_ids": {"$ref": "#/definitions/idArray"},
+        "difficulty": {"type": "integer", "minimum": 1, "maximum": 5},
+        "score": {"type": "number", "minimum": 0},
+        "asset_ids": {"$ref": "#/definitions/idArray"},
+        "personal": {"$ref": "#/definitions/personal"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {"enum": ["single_choice", "multiple_choice"]}
+            },
+            "required": ["type"]
+          },
+          "then": {"required": ["options"]}
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,157 @@
+# Saber 学习库最终交接说明（阶段 0–5）
+
+> 日期：2026-12-25
+> 项目目录：`D:\DSH\STU\Saber-Study-Phase01`
+> 上游基线：Saber `v1.38.0`，分支 `study-tool`
+> 当前状态：**阶段 0–5 工程实现完成，自动化测试与 Windows/Android 最终构建通过；真机/真实 GUI/真实 AI 服务与阶段 0 人工验收尚未完成**。详见 `ARCHITECTURE.md`。
+> 交付后修复（2026-12-25）：用户实测 Windows 发布版打开“学习库”报 `PathAccessException ... Roaming\com.adilhanney errno=5`。已新增 `StudyStorageResolver`（Windows 优先使用可写的 `LocalLow\Saber\study`，带旧库兼容与回退），补充 9 项测试并重新构建发布版。详见本文第 8 节与 `ARCHITECTURE.md` 第 6.4 节。
+>
+> 交付后修复 2（2026-12-25）：用户 Android 手机导入 `math-g7-up-knowledge-base.json` 报 `PlatformException(unknown_path, Failed to retrieve path., null, null)`。用户 JSON 经真实 `study_core` 校验 0 错误/0 警告（苏科版 2024 七上、六章、60 个知识点，可导入/导出再校验），问题在 Android `file_picker` 的 SAF 缓存路径获取。已新增 MainActivity 原生 MethodChannel 直接通过 `ContentResolver` 读取所选 JSON 字节（不解析路径、流式 32 MiB 上限、中文错误），补充 9 项文件服务测试并重建 APK。详见本文第 9 节与 `ARCHITECTURE.md` 第 6.5 节。
+>
+> 交付后修复 3（2026-12-25）：用户 Windows 版导入 PDF 笔记后点保存无反应、无返回入口，且每次启动弹出“帮我们改善程序”提示。根因是 `D:\DSH\STU` 的构建产物继承了 Low Mandatory Level，Explorer 启动的 Saber 是 Low Integrity，无法写入 `Documents\Saber` 与 Roaming 偏好；原编辑器保存失败时 release 静默返回，导致 SaveIndicator 不切换为返回箭头。已把 Release 目录递归改为 Medium 标签并实测 Explorer 启动进程为 `0x2000`；同时 release 构建关闭自动 Sentry 同意弹窗、默认拒绝错误上报（设置页仍可手动开启）。详见本文第 10 节与 `ARCHITECTURE.md` 第 6.6 节。
+
+## 1. 交付结论
+
+- 已完成阶段 3（题库界面）、阶段 4（应用内 AI）和阶段 5（集成与交付），并按用户要求做了可行的前置优化（导入大小前置检查、知识库/题库导入导出与文件服务统一）。
+- 最终自动化结果：
+  - `packages/study_core`：`dart test -r expanded` → **57 项全部通过**；`dart analyze` → **No issues found!**
+  - `flutter test --no-pub test/study -r expanded` → **66 项全部通过**（含交付后存储解析 9 项、全流程 1 项与 Android 文件服务 9 项）。
+  - `flutter analyze --no-pub lib/study test/study` → **无 error/warning**，163 条既有风格的 info 级提示（analyze 因 info 返回退出码 1）。
+  - `dart format --output none --set-exit-if-changed lib/study test/study` → 通过。
+  - 最终 `flutter build windows` 与 `flutter build apk` 均退出码 0。
+- **没有宣称真机/人工验收通过**：本环境无 Android 设备/模拟器（`adb devices` 为空）；Windows Computer Use 打开构建产物曾报 `APP_ACCESS_TIMED_OUT`，未获应用访问授权；真实模型 Key 与服务请求、真实系统安全存储、三端实际触控/字体/文件对话框均未人工验证。
+- 没有修改原 Saber 手写、打字、PDF、笔记格式、Nextcloud 同步与许可证；没有创建 Git commit（用户未要求）。
+
+## 2. 阶段状态
+
+| 阶段 | 状态 | 说明 |
+|---|---|---|
+| 0 基线/入口/工具链/构建 | 工程完成，**人工未签收** | `/study` 入口、Windows/Android 首次构建、既有测试只读核查（125 通过、17 唯一失败、12 跳过）；原功能真机回归未完成 |
+| 1 数据层与格式 | 完成 | 两份 Schema、SQLite 数据层、导入导出/原子写入/合并/附件校验；最终 `study_core` 57 项通过 |
+| 2 知识库界面 | 完成 | 首页、列表/筛选/搜索/章节、详情 Markdown+LaTeX、导入预览、导出；自动化与打包通过 |
+| 3 题库界面 | 完成 | 题库列表筛选/搜索、题目详情、答案显隐、原/AI 解析分区、附件图、手动关联添加/撤销、AI 建议采纳/忽略、题库导入确认/导出 |
+| 4 应用内 AI | 完成（真实服务未验证） | AI 设置与安全存储、测试连接、手动 AI 分析/重新生成、中文提示词、JSON 校验/丢弃非法建议、保存与采纳/忽略、冲突/依据不足/错误提示 |
+| 5 集成与交付 | 工程完成，人工未完成 | 首页三卡片、共享预览/文件服务、响应式布局、全量测试、最终双端打包、文档；真机手工与基线清理仍列为后续 |
+
+## 3. 主要新增/修改文件
+
+- 新增：`lib/study/ai/`（`study_ai_config.dart`、`study_ai_prompts.dart`、`study_ai_candidates.dart`、`study_ai_service.dart`、`study_ai_settings_page.dart`）
+- 新增：`lib/study/questions/`（`question_list_controller.dart`、`question_list_page.dart`、`question_detail_page.dart`）
+- 新增：`lib/study/files/study_file_service.dart`、`lib/study/widgets/study_markdown.dart`、`lib/study/knowledge/**`、`lib/study/study_home.dart`、`lib/study/data/study_data_layer.dart`
+- 扩展（阶段 3/4）：`packages/study_core/lib/src/data/study_repository.dart` 新增 `addManualLink`、`removePersonalLink`、`updateAiLinkStatus`、`saveAdoptedAiGeneration`、`getAdoptedAiGeneration`；新增 `packages/study_core/test/study_repository_ai_links_test.dart`（16 项）
+- 新增测试：`test/study/` 下 AI/题库/首页/存储解析/全流程/文件服务测试及测试夹具（最终 66 项）；`knowledge_import_preview_page_test.dart` 扩展为题库可确认导入；交付后修复新增 `study_storage_resolver_test.dart`（9 项）、`full_flow_test.dart`（1 项）、`study_file_service_test.dart`（9 项）与 `lib/study/data/study_storage_resolver.dart`
+- Android 修复：`lib/study/files/study_file_service.dart` 的 Android 分支改用 `MethodChannelStudyAndroidFilePicker`（`saber/study/file_picker` 的 `pickJson`）；`android/app/src/main/kotlin/com/adilhanney/saber/MainActivity.kt` 新增原生 SAF 文档选择/读取通道
+- 修改：`lib/study/study_home.dart`、`lib/study/knowledge/knowledge_actions.dart`、`lib/study/knowledge/knowledge_import_preview_page.dart`、`lib/study/knowledge/knowledge_detail_page.dart`、`lib/study/files/study_file_service.dart`、`test/study/study_test_harness.dart`、`docs/study/ARCHITECTURE.md`、`docs/study/STAGE2-HANDOFF.md`（顶部历史说明）
+- 原 Saber 侧此前阶段修改：`lib/main.dart`、`lib/data/routes.dart`、`lib/pages/home/settings.dart`、`pubspec.yaml`、`pubspec.lock` 及平台插件注册生成文件；阶段 3–5 未新增第三方依赖，未改 PDF/笔记/同步核心。
+
+## 4. 已验证的最终产物与日志
+
+### Windows
+
+- 路径：`build/windows/x64/runner/Release/`（约 62 MB，**包含存储目录、SnackBar 与 Android 文件读取修复后的最终代码**）
+- `saber.exe`：82,944 字节，SHA-256 `4db7cb6da6dc1420b10304ce8d7ed67d81db840bab51977fca57d390372c7021`
+- `data/app.so`：28,459,992 字节，SHA-256 `8fd37c8f745d2200729eaabc87cbb4a1cb89c86cfa5bb3eb9182b011f1c9894c`
+- 构建日志：`.toolchain/logs/24-build-windows-sentry-fix.log`（MSBuild 0 警告/0 错误，256.1s）
+- **完整性标签**：Release 目录及全部文件已递归设置 Medium（`icacls ... /setintegritylevel (OI)(CI)M /T /C /Q`）；Explorer 启动实测进程 IntegrityRID=`0x2000`。
+
+### Android
+
+- 路径：`build/app/outputs/flutter-apk/app-release.apk`（同内容副本 `build/app/outputs/apk/release/app-release.apk`）
+- 大小：**165,077,221 字节**（Flutter 显示 157.4 MB；包含 Android 文件选择与 release 弹窗修复）
+- SHA-256：`181b06bfc1a1918ded25af76111d577e869c331c7352ef055acbdb2e194f455b`
+- 签名：`apksigner verify` → `Verifies`，APK Signature Scheme v2 通过；证书 SHA-256 `0e0e2d7e6c5dba044b8daae8b22f4e7de19aaff7baeb78dfec73cb9b913d00e7`
+- ABI：`arm64-v8a`、`armeabi-v7a`、`x86_64`（`jar tf` 确认各有 `libapp.so`/`libflutter.so`）
+- 构建日志：`.toolchain/logs/24-build-apk-sentry-fix.log`（`BUILD SUCCESSFUL in 6m 24s`，21 executed / 1147 up-to-date；Sentry 弹窗修复后最终构建）
+- 打包时临时切换本地 Gradle 与 Microsoft JDK 21；**构建后 `android/gradle/wrapper/gradle-wrapper.properties` 与 `android/gradle/gradle-daemon-jvm.properties` 已恢复上游值**，当前 `git status` 不再显示这两个文件改动。`android/fallback-key.jks` 被 gitignore 但必须保留。
+
+### 测试日志
+
+- `.toolchain/logs/15-study-core-tests-final.log`：`study_core` 57 项通过
+- `.toolchain/logs/21-all-study-tests.log`：学习库 Flutter 66 项通过（`.toolchain/logs/21-android-picker-tests.log` 为 9 项文件服务专项；`.toolchain/logs/19-full-flow-test.log` 为全流程专项；`.toolchain/logs/18-storage-resolver-tests.log` 为 9 项存储解析专项）
+- `.toolchain/logs/21-analyze.log`：无 error/warning，163 info
+- `.toolchain/logs/17-final-root-representative-tests.log`：原有代表测试 17 通过/1 golden 失败（`simplifiedHomeLayout golden`）
+- 历史阶段 0 只读核查见 `STAGE2-HANDOFF.md` 与 `.toolchain/logs/` 早期日志
+
+## 5. 如何使用
+
+### 在线/本地 AI 配置
+
+1. 设置页顶部“学习库” → 首页“AI 设置”（或首页 `study-open-ai-settings`）。
+2. 填 **Base URL**（如 `https://api.openai.com/v1`、`http://localhost:11434/v1`）、**模型名称**、**API Key**（本地服务可留空或填占位值）。仅允许 HTTPS 或本机/局域网 HTTP；公网 HTTP 会被拒绝并提示改用 HTTPS，本地 HTTP 会显示未加密提示。
+3. 点“测试连接”验证服务可响应（默认 20s 超时）；点“保存配置”写入系统安全存储；点“清除配置”二次确认后清空。Key 默认掩码显示，可点眼睛切换。Key 不会写入学习库 SQLite、日志或导出 JSON（自动化测试有导出不含 Key 的断言）。
+4. 在题库打开题目，点击 **“AI 分析”**（已有解析时显示“重新生成 AI 解析”）。请求仅包含当前题目、原答案/原解析（如有）和最多 8 个本地候选知识点片段；不会自动请求或上传整库。未配置时会弹窗引导去设置。
+5. AI 完成后自动展开答案并标注“AI 生成”；原答案/原解析与 AI 答案/AI 解析分开显示，答案冲突会提示且不覆盖原字段；`insufficient_basis` 显示依据不足警告；无效/候选外建议被丢弃并提示；AI 关联建议需“采纳”才成为已确认关联，可“忽略”；手动/AI 已确认关联可撤销。
+
+### 导入/导出 JSON
+
+- 知识库：首页/知识库页“导入 JSON” → 预览（计数、错误、警告）→ 确认；导出知识库 JSON 调系统保存对话框。
+- 题库：首页/题库页“导入 JSON” → 预览试卷/题目/附件/新增/更新/未知引用 → 确认；导出题库 JSON。
+- 文件超 32 MiB：`StudyFileService.pickStudyJson` 先 `length()` 检查，超限直接显示“文件过大/超过导入上限”，不先读取字节。预览中错误/警告全部列出；无效文件禁用确认且不写入。
+- 格式、字段和外部提示词：`docs/study/formats/README.md`、两份 `*.schema.json`、`docs/study/formats/prompts/`；应用内 AI 提示词是 `lib/study/ai/study_ai_prompts.dart`（版本 `1`）。
+- 学习库数据目录：Windows 默认（无旧 `study.db` 时）为 `%USERPROFILE%\AppData\LocalLow\Saber\study`（兼容 Low/Medium/High 完整性进程）；若旧版应用支持目录已存在 `study.db` 则优先沿用。低于预期权限时自动回退到 `%LOCALAPPDATA%\Saber\study`、应用支持目录、`%TEMP%\Saber\study`。Android 等非 Windows 平台仍使用应用支持目录。
+
+### 重新构建
+
+```powershell
+cd D:\DSH\STU\Saber-Study-Phase01
+flutter pub get
+flutter test --no-pub test/study -r expanded
+cd packages/study_core; dart pub get; dart test -r expanded; cd ../..
+flutter build windows
+flutter build apk
+```
+
+本机需沿用 `.toolchain/env.sh`、`CL=/utf-8`、本地 Gradle/JDK 适配、PDFium/Sentry 缓存与 fallback keystore；具体见 `ARCHITECTURE.md` 第 2.3 节。标准机器安装 Flutter/Android SDK/NDK/JDK/Rust/VS C++ 工具链后可直接执行以上命令（Gradle wrapper 已恢复官方 URL）。构建期间不要执行 `git reset/checkout` 覆盖既有工作；不要把 `.toolchain`、缓存或密钥加入仓库。
+
+## 6. 未验证项与已知限制（必须随交付阅读）
+
+1. **真机/真实 GUI 未验证**：无 Android 设备/模拟器；Windows Computer Use 访问授权超时未进入界面。最终 APK/Windows bundle 的安装启动、中文字体、LaTeX 屏幕渲染、宽窄布局实际触控/键盘/滚动、系统文件选择/保存对话框、真实安全存储、进程重启持久化均未人工走查。
+2. **真实 AI 服务未验证**：没有真实 Key，未向 OpenAI/本地模型服务发请求；HTTP 客户端、超时、非 2xx、错误、协议解析、候选选择、保存/采纳流程由 MockClient/fake 测试覆盖。不同 OpenAI 兼容服务的路径/响应格式/额外参数/模型上下文限制与计费/隐私条款需用实际服务验收。测试连接发送最小对话请求，部分服务可能需要额外参数。
+3. **阶段 0 原功能回归与基线未全绿**：16 个 SBN golden 像素差、1 个 SBA Windows 清理文件占用（非导入断言）、12 个 PDF golden 因无 Ghostscript 跳过；代表性重跑 17/18 通过（1 个 golden 失败）。打字/Quill、马克笔多色工具栏、PDF 导入查看、完整笔记导入导出入口、Nextcloud 真网同步仍无通过自动化证据，需人工验收；阶段 0 未签收。
+4. **性能/规模**：知识库和题库控制器仍先把分页记录读入内存筛选；题库列表为显示 AI 标记逐题读取 personal（潜在 N+1）。大库建议后续 SQL/FTS 下推与批量查询；明确未做向量检索、OCR、PDF 解析、自动同步/登录。
+5. **功能边界**：题目/知识点/试卷不提供删除 UI；导入声明关联不能在 UI 撤销（需更新 JSON 再导入）；附件只按图片显示，PDF/非图片显示错误占位；未做附件垃圾回收；重复 JSON 对象键按 Dart 解码取后值；Schema 1.0 拒绝扩展字段。
+6. **环境依赖**：`.toolchain`、`build`、`.dart_tool` hooks 缓存与 pub cache 补丁不提交，`flutter clean`/换机后需按文档重新准备；`android/fallback-key.jks` 虽被忽略但需保留。`flutter analyze` 因 163 条 info 风格提示返回非零，但无 error/warning。
+
+## 7. 建议的下一步（可选，不阻塞当前交付）
+
+1. 安装最终 APK/Windows bundle 做真机冒烟与完整手工验收，并按真实服务完成一次 AI 配置/测试/分析。
+2. 处理原有自动化基线：清理 SBN golden 环境差异、SBA 文件占用与 Ghostscript 跳过策略，补足原功能自动化。
+3. 视数据规模再评估 SQL/FTS 下推、AI 标记批量读取、字体/包体子集化及更多 OpenAI 兼容服务适配。
+
+## 8. 交付后修复记录：Windows 学习库无法打开
+
+- **用户反馈（2026-12-25）**：打开 Windows 发布版点击“学习库”显示“学习库暂时无法打开”，错误为 `PathAccessException: Creation failed, path = 'C:\Users\zouha\AppData\Roaming\com.adilhanney' (OS Error: 拒绝访问., errno = 5)`。
+- **根因**：`path_provider_windows` 的 `getApplicationSupportDirectory()` 需要在 Roaming AppData 下创建 `com.adilhanney\Saber`。本机从资源管理器启动的 `saber.exe` 进程完整性级别实测为 Low（`0x1000`，父 Explorer 为 Medium `0x2000`），Roaming 创建被 Windows 拒绝。不是 ACL 配置错误：同一用户 ACL 正常，低完整性令牌探针实测 Roaming 创建被拒绝，而 `AppData\LocalLow` 创建/写入成功。此问题是**上一版只验证了自动化测试与打包、未验证真实桌面启动**造成的遗漏。
+- **修复**：新增 `lib/study/data/study_storage_resolver.dart`，`StudyDataLayer.openDefault()` 改用解析后的可写根目录：
+  - Windows 无旧 `study.db`：优先 `%USERPROFILE%\AppData\LocalLow\Saber\study`（Low/Medium/High 均可写、跨启动方式稳定）。
+  - 旧版应用支持目录已有 `study.db` 且可写：继续沿用；已有但不可写：停止并显示中文错误，不打开新的空库。
+  - 回退：LocalAppData → 应用支持目录 → `%TEMP%`；每处都验证目录创建及探针文件写入/清理。全部失败时显示已尝试路径列表。
+  - 非 Windows 继续使用 `getApplicationSupportDirectory()/study`。
+- **验证**：新增 `test/study/study_storage_resolver_test.dart` **9 项通过**（含模拟 Roaming `PathAccessException` 恢复、旧库兼容/保护、回退顺序、真实文件系统探针）；`flutter test --no-pub test/study` 在 Android 修复前为 **57 项通过**（另含全流程 1 项，覆盖导入→浏览→AI 分析→采纳→导出）；`flutter analyze` 无 error/warning；Windows/Android 重新构建成功并生成新产物（SHA-256 见第 4 节）。独立低完整性令牌探针确认 LocalLow 可写、Roaming 拒绝（脚本在 `.toolchain/logs/`，不进入仓库）。全流程测试同时发现并修复上一导入 SnackBar 覆盖下一预览确认按钮的问题（`startStudyImport` 在打开预览前收起当前 SnackBar）。
+- **实际运行证据**：修复版 Windows 版 09:29 构建完成后，本机 `%USERPROFILE%\AppData\LocalLow\Saber\study\study.db` 于 09:33:45 实际生成（98,304 字节，包含七张业务/迁移表，迁移记录 1 条、业务表为空），证明真实运行已成功初始化到可写的 LocalLow 目录。该数据库不是自动化测试产物；真实 UI 交互仍需用户确认。
+- **请用户复测**：关闭旧窗口，重新运行最新 [saber.exe](<D:/DSH/STU/Saber-Study-Phase01/build/windows/x64/runner/Release/saber.exe>)（保留同目录 Release 文件），再进入“学习库”。仍未能由自动化在真实图形界面完成点击确认，若仍有错误请提供新的提示信息。
+
+## 9. 交付后修复记录 2：Android 手机导入 JSON 报 `unknown_path`
+
+- **用户反馈（2026-12-25）**：Android 手机在首页点“导入 JSON”，选择 `math-g7-up-knowledge-base.json` 后弹窗“无法读取文件：PlatformException(unknown_path, Failed to retrieve path., null, null)”。
+- **用户文件核对**：`D:\Download\math-g7-up-knowledge-base.json` 88,221 字节，`knowledge_base` 1.0，苏科版（2024版）七年级上册，六章 60 个知识点；用真实 `study_core`（同一 Schema 与导入器）校验：`valid=true canImport=true errors=[] warnings=[]`，临时库成功插入 60 条并可导出后再校验；无重复 ID、未知字段、空必填、重复关键词、未解析引用。**文件格式没有问题**。
+- **根因**：file_picker 13.6.3 Android 侧先把 SAF `content://` 文档复制到应用缓存再返回路径；在“下载/最近/第三方文档提供方”等入口选择时复制失败，Dart 收到 `unknown_path / Failed to retrieve path.`。旧界面未做 Android 专用读取，直接显示原始 PlatformException。
+- **修复**：
+  - Android 不再通过 file_picker 的缓存路径读取 JSON。`StudyFileService` 在 Android 调用 `MethodChannelStudyAndroidFilePicker`（通道 `saber/study/file_picker`，方法 `pickJson`）。
+  - `MainActivity.kt` 打开 `ACTION_OPEN_DOCUMENT`（`*/*`，避免厂商把 `.json` 报成非 application/json 而看不到），在 `onActivityResult` 后台线程通过 `ContentResolver.openInputStream(uri)` 直接读字节，不解析文件系统路径、不复制缓存；流式读取超过 32 MiB 返回 `too_large`；显示名/权限/无数据流等均有中文错误。Activity 销毁时结束挂起的请求。
+  - Dart 侧对返回字节再次校验 32 MiB，将 `too_large` 转为统一“文件过大”提示；其他错误显示中文并建议改用“文件管理/设备存储”找到 JSON 后重新选择（不再直接显示 `unknown_path` 英文栈信息）。Windows/其他平台仍走 file_picker 原实现，同时用 `lengthSync() ?? length()` 做前置大小检查。
+- **测试/构建**：`flutter test --no-pub test/study` 最终 **66 项通过**（新增 `study_file_service_test.dart` 9 项：Android 分支、通道返回、取消、超限、too_large、权限/读取失败、非法载荷）；`flutter analyze` 无 error/warning（163 条 info）；`compileReleaseKotlin` 通过。Android APK 新产物 **165,077,221 字节**，SHA-256 `181b06bfc1a1918ded25af76111d577e869c331c7352ef055acbdb2e194f455b`（[app-release.apk](<D:/DSH/STU/Saber-Study-Phase01/build/app/outputs/flutter-apk/app-release.apk>)，v2 签名通过，三 ABI；该哈希为之后又包含 release Sentry 弹窗修复的最终产物）。
+- **限制/请用户复测**：本环境没有 Android 真机/模拟器，新 APK 的安装、实际文件选择器交互与导入仍需用户在手机上验证。请**安装最新 APK 覆盖旧版**（同一签名，数据保留），进入学习库 → 导入 JSON → 选择 `math-g7-up-knowledge-base.json`。若仍失败，请提供新的中文提示或手机品牌/文件来源（如文件管理、微信、下载）；若提示权限/读取失败，可先改用系统“文件管理/设备存储”找到该 JSON 再选。
+
+## 10. 交付后修复记录 3：Windows PDF 笔记保存无反应/无返回 + 启动“帮我们改善程序”弹窗
+
+- **用户反馈（2026-12-25）**：Windows 版点“导入笔记”选 PDF 后，点左上角保存图标没反应，也没有返回主标题界面的地方；每次打开 EXE 都弹“帮我们改善程序”提示。
+- **根因（PDF 保存与返回）**：本机 `D:\DSH\STU` 及其下构建产物的 NTFS 完整性标签为 **Low Mandatory Level**，`build\windows\x64\runner\Release\saber.exe` 继承 Low 标签；从资源管理器启动时 Saber 进程实测为 Low Integrity（`0x1000`）。原 Saber 把笔记保存到 `%USERPROFILE%\Documents\Saber`（普通 Medium 标签目录），Low 进程没有写入权限。编辑器 `saveToFile()` 的 `try/catch` 在 release 下不弹错误、只把状态退回 `waitingToSave`，所以左上角 `SaveIndicator` 一直显示“保存”图标（不会变成保存成功后的返回箭头），也没有其他回主页入口。PDF 导入代码本身未改。
+- **根因（启动弹窗）**：这是上游的 Sentry 错误上报同意框（"Help improve Saber?"）。默认状态 `unknown` 会在首页自动弹出；在 Low 进程下共享偏好也无法可靠持久化，导致每次启动重新弹。
+- **修复**：
+  - 对 Release 目录递归设置 **Medium** 完整性标签：`icacls "<repo>\build\windows\x64\runner\Release" /setintegritylevel (OI)(CI)M /T /C /Q`。目录带继承标签，同目录重建后仍保持（`flutter clean` 删除重建后需重做）。设置后 Explorer 启动的 Saber 实测为 Medium（`0x2000`），恢复写入 Documents\Saber 的正常权限。
+  - `lib/pages/home/home.dart` + `lib/components/home/sentry_consent_dialog.dart`：自动 Sentry 同意弹窗仅 `kDebugMode` 下显示（保留上游对话框 golden 测试）；release 不再自动弹，设置页仍提供手动开启入口。
+  - `lib/data/prefs.dart`：新安装 `sentryConsent` 默认值从 `unknown` 改为 `denied`（错误上报默认关闭）。
+  - 未修改原 Saber 编辑器保存引擎、PDF 模块、笔记格式或同步。
+- **验证**：`browse_navigation_test`、`undo_disables_autosave_test`、`sentry_filter_test`、`home_subpage_transition_test` 共 **26 项通过**；新增 `test/sentry_consent_policy_test.dart` **2 项通过**；改动文件 `flutter analyze` 无问题；Windows 重建成功，Explorer 启动新 EXE 后进程完整性实测 Medium `0x2000`。**本环境无法用 CUA 点击真实 GUI**，所以导入 PDF→保存→返回、启动无弹窗的最终界面行为仍需用户手动确认。
+- **请用户复测**：先关闭旧窗口，直接运行本次最新 [saber.exe](<D:/DSH/STU/Saber-Study-Phase01/build/windows/x64/runner/Release/saber.exe>)（必须保留同目录 Release 整套文件）。启动后应不再出现“帮助我们改善程序”提示；导入 PDF 后，左上角保存成功后应切换成返回箭头，点击可回主页。若把 Release 复制到别处，请复制到桌面等普通目录；复制回 `D:\DSH\STU` 这样的 Low 标签目录可能再次出现权限问题。

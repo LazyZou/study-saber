@@ -1,0 +1,89 @@
+{
+  "schema_version": "1.0",
+  "type": "question_bank",
+  "papers": [
+    {
+      "id": "P-2025-G7-MATH-MID",
+      "title": "2025 年七年级数学期中试卷",
+      "grade": "七年级",
+      "subject": "数学",
+      "term": "上册",
+      "year": 2025,
+      "exam_type": "期中",
+      "total_score": 100,
+      "duration_minutes": 120
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q-2025-G7-MATH-MID-001",
+      "paper_id": "P-2025-G7-MATH-MID",
+      "type": "single_choice",
+      "section": "选择题",
+      "order": 1,
+      "stem": "计算 $(-3)+5$ 的结果。",
+      "answer": "B",
+      "explanation": "异号两数相加，取绝对值较大的加数的符号，并用较大的绝对值减去较小的绝对值：$5-3=2$。",
+      "knowledge_point_ids": [
+        "MATH-G7-UP-0201"
+      ],
+      "difficulty": 2,
+      "score": 4,
+      "asset_ids": [
+        "IMG-NUMBER-LINE-01"
+      ],
+      "personal": {
+        "links": [
+          {
+            "knowledge_point_id": "MATH-G7-UP-0103",
+            "source": "manual",
+            "status": "confirmed",
+            "created_at": "2025-03-01T08:00:00Z"
+          }
+        ],
+        "ai_generations": [
+          {
+            "id": "AI-Q-2025-G7-MATH-MID-001-01",
+            "model": "example-model",
+            "prompt_version": "1",
+            "generated_at": "2025-03-02T09:30:00Z",
+            "raw_response": "{\"answer\":\"B\",\"explanation_markdown\":\"根据有理数加法法则计算。\",\"suggested_links\":[{\"knowledge_point_id\":\"MATH-G7-UP-0201\",\"reason\":\"考查有理数的加法法则\",\"confidence\":0.95}],\"insufficient_basis\":false}",
+            "answer": "B",
+            "explanation_markdown": "根据有理数加法法则计算：$(-3)+5=5-3=2$。",
+            "suggested_links": [
+              {
+                "knowledge_point_id": "MATH-G7-UP-0201",
+                "reason": "考查有理数的加法法则",
+                "confidence": 0.95
+              }
+            ],
+            "insufficient_basis": false,
+            "adopted": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q-2025-G7-MATH-MID-002",
+      "paper_id": "P-2025-G7-MATH-MID",
+      "type": "short_answer",
+      "section": "简答题",
+      "order": 2,
+      "stem": "若 $|x|=3$，且 $x<0$，求 $x$ 的值。",
+      "answer": "-3",
+      "explanation": "绝对值等于 $3$ 的数有两个：$3$ 和 $-3$。又因为 $x<0$，所以 $x=-3$。",
+      "knowledge_point_ids": [
+        "MATH-G7-UP-0103"
+      ],
+      "difficulty": 2,
+      "score": 3,
+      "asset_ids": []
+    }
+  ],
+  "assets": {
+    "IMG-NUMBER-LINE-01": {
+      "mime": "image/png",
+      "data_base64": "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAYUlEQVR4nGP8924VAymAiSTVDGRoYIGzpJNu4FH3dJ4GugZkUTQgjWQW9fwgjcOFTLhUP52ngVUPEy7VEC9h6mEi5GYGAhrgxkMApiVMeFTD9SBzUeKBYPQxMDAwDr7EBwCkiCL71Sx9cgAAAABJRU5ErkJggg=="
+    }
+  }
+}
