@@ -80,19 +80,22 @@ lastRealease/
 
 ## AI 技能（Skills）
 
-两份技能位于 [`skills/`](skills/README.md)，可直接导入支持 Agent Skills 的 AI，或把 `SKILL.md` 全文粘贴给聊天 AI：
+两份技能位于 [`skills/`](skills/README.md)，均为**通用技能**：不限定年级、学科、教材版本或高考，支持用户上传任意试卷/教材/论文/文件。可直接导入支持 Agent Skills 的 AI，或把 `SKILL.md` 全文粘贴给聊天 AI：
 
-| 技能 | 触发语 | 输出 |
+| 技能 | 适用与触发示例 | 输出 |
 |---|---|---|
-| [saber-math-g7-kb](skills/saber-math-g7-kb/SKILL.md) | “帮我整理七年级上册数学的知识库数据” | `math-g7-up-knowledge-base.json`（`knowledge_base` 1.0，默认人教版 2024 版六章） |
-| [saber-gaokao-math-2024-js-qb](skills/saber-gaokao-math-2024-js-qb/SKILL.md) | “帮我整理2024年江苏高考数学真题试卷的题目” | `math-2024-jiangsu-gaokao-question-bank.json`（`question_bank` 1.0，默认 2024 江苏高考数学新高考 I 卷） |
+| [saber-knowledge-base](skills/saber-knowledge-base/SKILL.md) | 上传教材/论文/讲义/笔记/文件后说：**“帮我整理这个文件的知识点”**；也支持“帮我整理七年级上册数学的知识库数据” | `knowledge-base-<slug>.json`（`knowledge_base` 1.0；资料结构、年级/学科/版本从文件与请求推断，无法判断用 `"未指定"`/省略） |
+| [saber-question-bank](skills/saber-question-bank/SKILL.md) | 上传任意试卷后说：**“帮我整理这份试卷的题目”**；也支持“帮我整理2024年江苏高考数学真题试卷的题目”“2025年江苏语文高考真题”等任意试卷名称 | `question-bank-<slug>.json`（`question_bank` 1.0；从实际试卷读取题目，元数据从试卷/文件名推断） |
+
+支持的文件格式：PDF、Word/DOCX、PPT、TXT、Markdown、图片等**取决于所用 AI 自身具备的文件读取/视觉能力**；若 AI 不能读取附件，它无法真正整理文件，也不应凭空编造。
 
 使用要点：
 
-1. 优先使用有文件写入/工具调用能力的 AI，它可以直接生成 `.json` 文件；纯聊天 AI 会返回完整 JSON，需要手动保存为 UTF-8 `.json`。
-2. 题库技能强调**真题不得编造**：AI 只写有可靠把握的原题；没有真实图片时不伪造图/Base64；依赖图形或不确定的题目/答案会省略并在回复中说明。需要完整原卷（含图片）时，请把原卷文字/图片一起发给 AI。
-3. 在 Saber 学习库中导入：首页 → 学习库 → 知识库/题库卡片 → 导入 JSON → 预览 → 确认。
-4. 更多说明见 [skills/README.md](skills/README.md)；字段规范见 `docs/study/formats/README.md`、两份 Schema 与外置提示词文件。
+1. 在支持 Agent Skills 的 AI 中导入对应技能文件夹，然后**同一条消息上传文件并说出触发语**（如“帮我整理这份试卷的题目”“帮我整理这个文件的知识点”）。若之前导入过旧版 `saber-math-g7-kb`/`saber-gaokao-math-2024-js-qb`，请替换为新版两个文件夹。
+2. 优先使用能读取附件并写入文件的 AI：它会直接读取你的 PDF/Word/图片并生成 `.json` 文件；纯聊天 AI 会返回完整 JSON，需要手动保存为 UTF-8 `.json`。
+3. 题库技能强调**真题/答案不得编造**：AI 只写有可靠依据的原题、答案与解析；没有真实图片时不伪造图/Base64；依赖图形或不确定的题目/答案会省略并在回复中说明。知识库技能同理，不编造论文结论、页码、版本或图片；论文等非教材资料无法判断年级/学科时用 `"未指定"`。
+4. 在 Saber 学习库中导入：首页 → 学习库 → 知识库/题库卡片 → 导入 JSON → 预览 → 确认。
+5. 更多说明见 [skills/README.md](skills/README.md)；字段规范见 `docs/study/formats/README.md`、两份 Schema 与外置提示词文件。
 
 ## 导入/导出 JSON
 
