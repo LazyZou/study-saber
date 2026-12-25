@@ -132,6 +132,8 @@ respo/
 
 ## 从源码构建
 
+> **GitHub Actions 提示**：本 Fork 已停用上游 Saber 的全部自动 CI 工作流与 Dependabot，原因与恢复方法见 [.github/workflows-disabled/README.md](.github/workflows-disabled/README.md)。因此推送代码不会再自动触发 macOS/Android/Windows 等上游构建，也不会产生对应失败邮件；发布版由本地构建并放入交付工作区的 `lastRealease/` 目录。
+
 环境要求（本机已验证版本）：
 
 - Flutter 3.50.4 stable / Dart 3.14.4
