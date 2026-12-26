@@ -4,7 +4,7 @@
 
 本仓库包含项目完整源码、测试、格式规范、文档和 AI 技能文件。原始 Saber 英文 README 已保留为 [README-upstream.md](README-upstream.md)，其他上游语言说明（如 [README-zh-CN.md](README-zh-CN.md)）一并保留。
 
-## 当前状态（2026-12-25）
+## 当前状态（2026-12-27）
 
 - **已实现**：知识库、题库、应用内 AI、导入预览/写入、导出、Windows/Android 适配、JSON 格式与示例、两份 AI 技能；**学习库与笔记关联**（混合多选生成可编辑笔记、已有笔记插入引用、公式转图片、双向关联查看/跳转、关联随重命名/移动/删除同步）；**学习库管理**（知识点/题目单条+批量本机删除并清理关联、知识库难度多选筛选、重点本机标记与只看重点）。
 - **自动化**：`study_core` **93 项通过**；学习库 Flutter 测试 **89 项通过**（含笔记关联、删除/难度筛选/重点标记新增测试）；代表性原 Saber 测试 30 项中 29 项通过（`fm_write_stream_test` 目录监听 1 项既有环境失败）；`study_core` `dart analyze` 无问题，改动文件 `flutter analyze` 无 error/warning。
@@ -83,10 +83,10 @@ lastRealease/
 
 - Windows 必须保留整个 `Saber-Study-Windows-x64` 目录（`saber.exe` 依赖同目录 DLL、`data/` 等）运行，不能只拿走单个 EXE。
 - Android APK 由于超过常见的单文件 Git 托管限制（约 157 MB），请通过交付的 `lastRealease` 目录、Git 仓库 Releases 或 Git LFS 分发。
-- 最终构建校验值（2026-12-25）：
+- 最终构建校验值（2026-12-27，v1.6）：
   - Windows `saber.exe`：82,944 字节，SHA-256 `4db7cb6da6dc1420b10304ce8d7ed67d81db840bab51977fca57d390372c7021`
   - Windows `data/app.so`：29,115,352 字节，SHA-256 `6a59a765fee98898293b546ba8f2fb8aff54a973629beed1c3c5db772aff33f4`
-  - Windows `Saber-Study-Windows-x64.zip`：27,680,972 字节，SHA-256 `5f410a0e3b0896f7b364d4a71f7761470f984d71c49a41ea2967a3af8f8429c4`
+  - Windows `Saber-Study-Windows-x64.zip`：27,680,972 字节，SHA-256 `26728f148eb1df3e21b26af7d9891f8314c9e4afad959536dae1900406e07919`
   - Android APK：166,765,269 字节，SHA-256 `4041adc751c63cd3f829dfd870b38cd7d911f88020e2dae88c01160afba606b2`（v2 签名通过，三 ABI：arm64-v8a / armeabi-v7a / x86_64）
 
 > 如果你只收到 Git 仓库本身而没有 `lastRealease/`，请向仓库维护者索取发布产物，或从源码按下方步骤构建。
