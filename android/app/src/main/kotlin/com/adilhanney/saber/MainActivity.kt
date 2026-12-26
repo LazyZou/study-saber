@@ -47,7 +47,7 @@ class MainActivity: FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, STUDY_FILE_CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method == "pickJson") {
+                if (call.method == "pickJson" || call.method == "pickDocument") {
                     val maxBytes = call.argument<Number>("maxBytes")?.toLong() ?: DEFAULT_MAX_BYTES
                     pickStudyJson(result, maxBytes)
                 } else {

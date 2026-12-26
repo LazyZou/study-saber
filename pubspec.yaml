@@ -178,6 +178,8 @@ dependencies:
   markdown: ^7.4.0
   flutter_quill_delta_from_html: ^1.5.3
   val_latex_flutter: ^1.0.0
+  # Text extraction from Word (.docx) for the optional AI organizer.
+  xml: ^6.6.1
 
 dev_dependencies:
   flutter_test:

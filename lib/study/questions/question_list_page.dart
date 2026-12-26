@@ -9,6 +9,7 @@ import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
 import 'package:saber/study/notes/study_note_generate_dialog.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
+import 'package:saber/study/organizer/study_question_organizer_page.dart';
 import 'package:saber/study/questions/question_detail_page.dart';
 import 'package:saber/study/questions/question_list_controller.dart';
 import 'package:saber/study/widgets/study_delete_dialog.dart';
@@ -107,6 +108,25 @@ class _QuestionListPageState extends State<QuestionListPage> {
         ..showSnackBar(SnackBar(content: Text(importResultMessage(result))));
     } finally {
       if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _openAiOrganizer() async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => StudyQuestionOrganizerPage(
+          dataLayer: widget.dataLayer,
+          files: widget.files,
+        ),
+      ),
+    );
+    if (changed == true && mounted) {
+      await _controller.load();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(content: Text('AI 整理题库已导入')));
+      }
     }
   }
 
@@ -268,6 +288,12 @@ class _QuestionListPageState extends State<QuestionListPage> {
                 ),
               ]
             : [
+                IconButton(
+                  key: const ValueKey('study-question-ai-organize'),
+                  tooltip: 'AI 整理题库（上传文件）',
+                  onPressed: _importing || _exporting ? null : _openAiOrganizer,
+                  icon: const Icon(Icons.auto_awesome_rounded),
+                ),
                 IconButton(
                   key: const ValueKey('study-question-select-note'),
                   tooltip: '多选（生成笔记/删除）',
