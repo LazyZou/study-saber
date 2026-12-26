@@ -12,7 +12,6 @@ import 'package:saber/study/knowledge/knowledge_list_page.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
 import 'package:saber/study/notes/study_note_picker_controller.dart';
 import 'package:saber/study/notes/study_note_picker_page.dart';
-import 'package:saber/study/organizer/study_question_organizer_page.dart';
 import 'package:saber/study/questions/question_list_page.dart';
 import 'package:study_core/study_core.dart' show StudyDocumentType;
 
@@ -210,19 +209,6 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
     );
   }
 
-  Future<void> _openQuestionOrganizer() async {
-    if (_busy) return;
-    final changed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => StudyQuestionOrganizerPage(
-          dataLayer: widget.dataLayer,
-          files: widget.files,
-        ),
-      ),
-    );
-    if (changed == true && mounted) await _refreshCounts();
-  }
-
   Future<void> _generateNoteFromPicker() async {
     if (_busy) return;
     final selection = await Navigator.of(context)
@@ -356,12 +342,6 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
                             ),
                           ],
                         ),
-                      ),
-                      IconButton(
-                        key: const ValueKey('study-ai-organize-question-bank'),
-                        tooltip: 'AI 整理题库',
-                        onPressed: _busy ? null : _openQuestionOrganizer,
-                        icon: const Icon(Icons.auto_awesome_rounded),
                       ),
                     ],
                   ),

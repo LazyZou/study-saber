@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/study/ai/study_ai_config.dart';
 import 'package:saber/study/ai/study_ai_service.dart';
-import 'package:saber/study/organizer/study_organizer_settings_page.dart';
 
 /// AI endpoint settings. The API key is only persisted through
 /// [StudyAiConfigStore] (platform secure storage in production).
@@ -414,17 +413,6 @@ class _StudyAiSettingsPageState extends State<StudyAiSettingsPage> {
                         ],
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  OutlinedButton.icon(
-                    key: const ValueKey('study-organizer-ai-settings'),
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const StudyOrganizerSettingsPage(),
-                      ),
-                    ),
-                    icon: const Icon(Icons.auto_awesome_outlined),
-                    label: const Text('配置资料整理模型（AI 整理题库）'),
                   ),
                   const SizedBox(height: 14),
                   Text(

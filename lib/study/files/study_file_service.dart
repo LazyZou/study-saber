@@ -80,17 +80,12 @@ class MethodChannelStudyAndroidFilePicker implements StudyAndroidFilePicker {
   static const MethodChannel channel = MethodChannel('saber/study/file_picker');
 
   @override
-  Future<PickedStudyFile?> pickJson({required int maxBytes}) =>
-      _pick('pickJson', maxBytes: maxBytes);
-
-  Future<PickedStudyFile?> pickDocument({required int maxBytes}) =>
-      _pick('pickDocument', maxBytes: maxBytes);
-
-  Future<PickedStudyFile?> _pick(String method, {required int maxBytes}) async {
+  Future<PickedStudyFile?> pickJson({required int maxBytes}) async {
     try {
-      final result = await channel.invokeMapMethod<String, Object?>(method, {
-        'maxBytes': maxBytes,
-      });
+      final result = await channel.invokeMapMethod<String, Object?>(
+        'pickJson',
+        {'maxBytes': maxBytes},
+      );
       if (result == null) return null;
       final rawName = result['name'];
       final name = rawName is String && rawName.trim().isNotEmpty
@@ -210,31 +205,5 @@ class StudyFileService {
     );
     if (uri == null) return const StudySaveResult.cancelled();
     return StudySaveResult.saved(uri.toString());
-  }
-
-  /// Picks a text-based source document for the built-in AI organizer.
-  /// Android uses the same native ContentResolver channel as JSON import;
-  /// other platforms use file_picker with extension filtering.
-  Future<PickedStudyFile?> pickOrganizerFile() async {
-    const maxBytes = StudyLimits.maxImportBytes;
-    if (_useAndroidPicker ?? Platform.isAndroid) {
-      final picker =
-          _androidPicker ?? const MethodChannelStudyAndroidFilePicker();
-      if (picker is MethodChannelStudyAndroidFilePicker) {
-        return picker.pickDocument(maxBytes: maxBytes);
-      }
-      return picker.pickJson(maxBytes: maxBytes);
-    }
-    final file = await FilePicker.pickFile(
-      dialogTitle: '选择题库整理文件（PDF / DOCX / TXT / Markdown）',
-      type: FileType.custom,
-      allowedExtensions: const ['pdf', 'docx', 'txt', 'md', 'markdown'],
-    );
-    if (file == null) return null;
-    final length = file.lengthSync() ?? await file.length();
-    if (length != null && length > maxBytes) {
-      throw StudyFileTooLargeException(actualBytes: length, maxBytes: maxBytes);
-    }
-    return PickedStudyFile(name: file.name, bytes: await file.readAsBytes());
   }
 }
