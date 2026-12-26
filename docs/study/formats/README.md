@@ -290,7 +290,7 @@ Schema 层错误包括：`json_syntax_error`、`invalid_utf8`、`empty_file`、`
 
 - 1.0 是当前唯一支持的版本；`schema_version` 缺失由 Schema 报错，其他值一律 `unsupported_schema_version`。
 - 未来若增加可选或必填字段、改变枚举/语义/合并规则，必须提升 `schema_version`，不能悄悄放宽当前 Schema 或猜测未知版本。
-- 数据库使用独立版本号 `PRAGMA user_version = 2`，并通过 `StudyMigrations` 注册版本迁移（v2 新增 `study_note_links` 笔记关联表，仅内部持久化，不改变 JSON Schema 1.0）；数据库版本与 JSON Schema 版本相互独立。
+- 数据库使用独立版本号 `PRAGMA user_version = 3`，并通过 `StudyMigrations` 注册版本迁移（v2 新增 `study_note_links` 笔记关联表；v3 新增 `study_key_knowledge_points` 本机重点标记表，仅内部持久化，不改变 JSON Schema 1.0）；数据库版本与 JSON Schema 版本相互独立。
 
 ## 10. 外部 AI 提示词
 

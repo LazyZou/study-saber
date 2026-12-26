@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/notes/study_related_notes_card.dart';
+import 'package:saber/study/widgets/study_delete_dialog.dart';
 import 'package:saber/study/widgets/study_markdown.dart';
 import 'package:study_core/study_core.dart';
 
@@ -27,6 +28,11 @@ class _KnowledgeDetailPageState extends State<KnowledgeDetailPage> {
   Object? _questionsError;
   final Map<String, KnowledgePoint?> _resolved = <String, KnowledgePoint?>{};
   List<Question> _questions = const [];
+  bool _isKey = false;
+  bool _loadingKey = true;
+  bool _savingKey = false;
+  bool _deleting = false;
+  Object? _keyError;
 
   KnowledgePoint get _point => widget.knowledgePoint;
 
@@ -35,6 +41,85 @@ class _KnowledgeDetailPageState extends State<KnowledgeDetailPage> {
     super.initState();
     _loadRelations();
     _loadQuestions();
+    _loadKey();
+  }
+
+  Future<void> _loadKey() async {
+    if (mounted) {
+      setState(() {
+        _loadingKey = true;
+        _keyError = null;
+      });
+    }
+    try {
+      final isKey = await widget.dataLayer.repository.isKnowledgePointKey(
+        _point.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _isKey = isKey;
+        _loadingKey = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _keyError = error;
+        _loadingKey = false;
+      });
+    }
+  }
+
+  Future<void> _toggleKey() async {
+    if (_loadingKey || _savingKey || _deleting || _keyError != null) return;
+    final previous = _isKey;
+    final next = !previous;
+    setState(() {
+      _isKey = next;
+      _savingKey = true;
+    });
+    try {
+      await widget.dataLayer.repository.setKnowledgePointKey(_point.id, next);
+      if (!mounted) return;
+      setState(() => _savingKey = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(next ? '已标记为重点' : '已取消重点标记')));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isKey = previous;
+        _savingKey = false;
+      });
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('更新重点标记失败：$error')));
+    }
+  }
+
+  Future<void> _deletePoint() async {
+    if (_deleting) return;
+    final confirmed = await showStudyDeleteConfirmDialog(
+      context,
+      itemLabel: '知识点',
+      count: 1,
+      itemTitle: _point.title,
+    );
+    if (!confirmed || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await widget.dataLayer.repository.deleteKnowledgePoint(_point.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('已删除知识点')));
+      Navigator.of(context).pop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('删除知识点失败：$error')));
+    }
   }
 
   Future<void> _loadRelations() async {
@@ -107,7 +192,42 @@ class _KnowledgeDetailPageState extends State<KnowledgeDetailPage> {
     ].join(' · ');
 
     return Scaffold(
-      appBar: AppBar(title: const Text('知识点详情')),
+      appBar: AppBar(
+        title: const Text('知识点详情'),
+        bottom: _deleting
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(3),
+                child: LinearProgressIndicator(minHeight: 3),
+              )
+            : null,
+        actions: [
+          if (_keyError != null)
+            IconButton(
+              key: const ValueKey('study-kp-detail-key-retry'),
+              tooltip: '重试读取重点状态',
+              onPressed: _deleting ? null : _loadKey,
+              icon: const Icon(Icons.refresh_rounded),
+            )
+          else
+            IconButton(
+              key: const ValueKey('study-kp-detail-key-toggle'),
+              tooltip: _isKey ? '取消重点' : '标记为重点',
+              onPressed: _loadingKey || _savingKey || _deleting
+                  ? null
+                  : _toggleKey,
+              icon: Icon(
+                _isKey ? Icons.star_rounded : Icons.star_border_rounded,
+                color: _isKey ? Colors.amber.shade700 : null,
+              ),
+            ),
+          IconButton(
+            key: const ValueKey('study-kp-detail-delete'),
+            tooltip: '删除知识点',
+            onPressed: _deleting ? null : _deletePoint,
+            icon: const Icon(Icons.delete_outline_rounded),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -141,6 +261,24 @@ class _KnowledgeDetailPageState extends State<KnowledgeDetailPage> {
                     height: 1.25,
                   ),
                 ),
+                if (_keyError != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: colors.error,
+                      ),
+                      const SizedBox(width: 6),
+                      const Expanded(child: Text('重点标记状态读取失败，可点击重试。')),
+                      TextButton(
+                        onPressed: _deleting ? null : _loadKey,
+                        child: const Text('重试'),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,

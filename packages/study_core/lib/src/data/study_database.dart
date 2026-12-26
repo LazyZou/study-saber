@@ -23,7 +23,7 @@ class StudyDatabase {
   final Database database;
   final StudyStoragePaths paths;
 
-  static const int currentVersion = 2;
+  static const int currentVersion = 3;
 
   /// Desk/stub/test default. The Flutter shell must pass `sqflite`'s platform
   /// factory on Android/iOS instead of this FFI factory.

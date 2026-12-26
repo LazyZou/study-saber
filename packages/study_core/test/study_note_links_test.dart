@@ -813,13 +813,13 @@ void main() {
     expect(
       (await upgraded.database.rawQuery('PRAGMA user_version'))
           .first['user_version'],
-      2,
+      StudyDatabase.currentVersion,
     );
     final migrations = await upgraded.database.query(
       'study_schema_migrations',
       orderBy: 'version',
     );
-    expect(migrations.map((row) => row['version']), [1, 2]);
+    expect(migrations.map((row) => row['version']), [1, 2, 3]);
     final legacyRows = await upgraded.database.query(
       'knowledge_points',
       where: 'id = ?',

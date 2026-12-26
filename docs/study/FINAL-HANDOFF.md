@@ -16,6 +16,10 @@
 >
 > v1.5 验证/重建：新增导航/路由相关测试共 **6 项通过**（`home_study_tab_test`、`home_subpage_transition_test`、`routes_test`）；改动文件 `flutter analyze` 无 error/warning。Windows 重建 299.6s，产物 `saber.exe` 不变、`data/app.so` SHA-256 `ba8158…7dcaa`、ZIP SHA-256 `0db86a…70b9a`；Android 重建 `assembleRelease` 410.5s，APK **166,552,245 字节**，SHA-256 `0fb8b9c34d53c688dadc606df62a2a5a770509285ecd3b34ea0ed91391575e5d`（v2 通过）；`lastRealease/SHA256SUMS.txt` 已更新。真实 Windows/Android GUI 点击“学习库”标签的视觉/触控体验仍需用户手动确认；根项目既有 golden 因新增导航标签可能产生预期截图差异，未重跑全量 golden。
 
+> v1.6 管理增强（2026-12-26 用户确认）：知识库/题库支持**删除**（详情单条、列表多选批量；本机彻底删除并清理关联；笔记正文不改；不删试卷与附件文件）；知识库支持**难度多选筛选**（1–5 级 + 未标记难度）与**重点标记**（详情/列表星标 + “只看重点”筛选；仅本机保存、不导出 JSON）；数据库升级 **v3**（`study_key_knowledge_points`）；不改 JSON Schema 1.0 / `.sbn2`。最新自动化：`study_core` **93 项通过**、学习库 Flutter **89 项通过**；详见本文第 12 节、`ARCHITECTURE.md` 第 12 节与 `DEVELOPMENT-DESIGN.md` 第 16 节。
+>
+> v1.6 构建/产物：Windows 最新 Dart AOT/编译完成，`app.so` 29,115,352 字节 SHA-256 `6a59a765fee98898293b546ba8f2fb8aff54a973629beed1c3c5db772aff33f4`，`saber.exe` 82,944 字节不变 `4db7cb…c7021`，ZIP 27,680,972 字节 SHA-256 `5f410a0e3b0896f7b364d4a71f7761470f984d71c49a41ea2967a3af8f8429c4`；`flutter build windows` 的最后 MSBuild INSTALL 因本机工作区既有目录 ACL 报 Permission denied（非编译错误），随后执行 `cmake --build build/windows/x64 --config Release --target INSTALL` 成功（退出码 0）并核对产物。Android `flutter build apk --release --no-pub` 退出码 0（`assembleRelease` 382.9s，`Built ... app-release.apk (159.0MB)`），APK **166,765,269 字节**，SHA-256 `4041adc751c63cd3f829dfd870b38cd7d911f88020e2dae88c01160afba606b2`，v2 签名通过；已同步 `lastRealease/` 并重生成/校验 `SHA256SUMS.txt`。本机测试/构建需把 `TEMP/TMP` 指向工作区可写临时目录（`.tmp_flutter_tests`）以避开不可写系统临时目录导致的 native asset/cl 错误；Android 临时 Gradle/MICROSOFT JDK 属性已恢复上游值。真实 Windows/Android GUI 人工验收仍未完成。
+
 ## 1. 交付结论
 
 - 已完成阶段 3（题库界面）、阶段 4（应用内 AI）和阶段 5（集成与交付），并按用户要求做了可行的前置优化（导入大小前置检查、知识库/题库导入导出与文件服务统一）。
@@ -178,3 +182,21 @@ flutter build apk
 - 未人工验证：真实 GUI 中公式图片视觉大小/行内对齐/深色模式、删除/编辑图片、滚动、保存后重开、大资料多页排版；Android 真机触控/文件选择、Windows 真实图形界面完整交互、真实 AI 服务；原 Saber 手写/PDF/同步人工回归仍待用户执行。相关验收缺口不因自动化通过而关闭。
 - 已知边界：不修改 `.sbn2` 格式版本；图片公式不可编辑；不支持自动更新已引用快照；无批量删除知识点/题目功能；关联表不设外键；缺失笔记需手动清理；应用内改名/移动依赖 FileManager 钩子；长内容分页为启发式（按行数/字符估算），实际页高样式可能需手动调整。
 - v1.4 构建值（已被 v1.5 首页入口重建覆盖；最新值见顶部 v1.5 验证/重建与 `lastRealease/SHA256SUMS.txt`）：Windows/Android 产物与哈希当时记录为 `saber.exe` `4db7cb…c7021`、`data/app.so` `9a0709…af45`、ZIP `ced2a2…94e9`，APK **166,552,053 字节** `96bb0a…63e7`；Windows 日志 `.toolchain/logs/25-note-build-windows.log`，Android `.toolchain/logs/25-note-build-android.log`。本机 Android 构建使用了既有 Gradle 本地包/MICROSOFT JDK 临时覆盖（已恢复上游属性），并恢复被 `flutter pub get` 带入开发依赖 `integration_test` 的忽略生成文件 `GeneratedPluginRegistrant.java` 后成功；详见 `ARCHITECTURE.md` 第 11.4 节。旧版 APK 哈希（181b06…）仅代表历史版本。
+
+## 12. v1.6 学习库管理增强：删除、难度筛选、重点标记（2026-12-26 用户确认）
+
+### 12.1 使用方式
+
+- **删除单条**：打开知识点详情或题目详情 → 右上角删除图标 → 阅读确认框 → “删除”。成功后返回列表并刷新数量，显示“已删除知识点/题目”。取消不删除。
+- **批量删除**：知识库/题库列表右上角多选图标进入选择模式 → 勾选知识点/题目 → 底部“删除选中” → 确认框“删除 N 个知识点/题目？”→“删除”。成功退出多选并刷新；失败保留当前选择并提示。底部原有“生成笔记”仍可使用。
+- **删除的影响**：只从本机学习库彻底删除；知识点会清理题目↔知识点关联、题目导入声明、其他知识点的先修/相关引用、该知识点的笔记关联记录与重点标记；题目会清理关联、AI 生成记录和题目笔记关联记录。**不会修改已有笔记正文/公式快照**；不删除附件文件；不删除整张试卷（删完题目的试卷仍保留，可能显示为 0 题试卷）。重新导入原 JSON 会重新生成条目/关联，但不会恢复已删除的重点标记。没有回收站/撤销。
+- **难度筛选**：知识库筛选栏“难度：…”→ 弹窗可多选 1–5 级与“未标记难度”→ 完成。多个难度为“或”，未标记匹配没有难度的知识点；和年级、学科、章节、搜索、“只看重点”取交集。“清除难度”或筛选栏“清除筛选”重置。题库本次未加难度筛选。
+- **重点标记**：知识点详情右上角星标，或知识库列表卡片星标按钮，点击即时保存；实心金色星=重点，空心=未重点。筛选栏“只看重点”只显示已标重点的知识点；取消重点后如果开启只看重点，该卡片会从列表消失。读取重点标记失败时列表仍可用，显示错误条和重试按钮；不把未加载误当重点。重点只保存在本机学习库数据库，**不写入/导出 JSON、不参与换设备同步、不进入 AI 内容**；更新/重新导入同 ID 知识点会保留重点，删除知识点后会清除。本次不支持批量标记重点。
+
+### 12.2 自动化/构建与边界
+
+- `study_core`：`dart test -r expanded` **93 项通过**，`dart analyze` 无问题；新增重点 6 项、删除 9 项、数据库 v3/升级适配。覆盖 v1/v2→v3 保留数据、重点幂等/UTC 时间/不导出/重新导入保留/删除清理、删除知识点全部引用清理（JSON 精确匹配）、删除题目级联清理/保留试卷、批量重复/不存在 ID、非法引用 JSON 回滚等。
+- Flutter：`flutter test --no-pub test/study` **89 项通过**（新增控制器多条件筛选 1 项、`library_manage_test.dart` 2 项 UI 流程，原 86 项不回归）；覆盖难度多选/未标记/只看重点/清除、卡片星标不打开详情、详情星标写入并返回刷新、单条取消/确认、批量取消/确认、题目批量/单条删除、试卷保留、失败/空态等。改动文件 `flutter analyze` 无 error/warning（仅既有 info 风格提示）。
+- 本机环境：运行 Flutter 测试/构建时 native asset 钩子重新编译 PDFium gate 如使用默认 `TEMP/TMP` 可能报 cl D8018；设 `TEMP/TMP` 到工作区可写临时目录 `.tmp_flutter_tests` 后正常。Android 构建沿用本地 Gradle/MICROSOFT JDK 临时覆盖并恢复；恢复不含开发依赖 `integration_test` 的忽略 `GeneratedPluginRegistrant.java` 后构建（详见 `ARCHITECTURE.md` 第 11.4 节环境备注）。这些是本机环境操作，不进入仓库。
+- 构建/产物：Windows 与 Android 重建日志 `.toolchain/logs/27-manage-build-windows.log`、`.toolchain/logs/27-manage-build-android.log`；最新产物已覆盖 `lastRealease/`，`SHA256SUMS.txt` 以工作区文件为准。以前版本的 APK/Windows 哈希仅代表历史版本。
+- 未人工验证：真实 Windows/Android GUI 点击星标/删除弹窗/多选底栏窄屏布局/难度弹窗键盘与深色模式；真机触控、安装与原 Saber 手写/PDF/同步人工回归仍未验收；无撤销/回收站、无附件 GC、题库无难度筛选、重点仅本机不同步。

@@ -729,6 +729,241 @@ class StudyRepository {
     });
   }
 
+  // ---------------------------------------------------------------------------
+  // Local-only key marks for knowledge points
+  // ---------------------------------------------------------------------------
+
+  /// Sets or removes the local "key" mark for knowledge point [id].
+  ///
+  /// The mark only lives in `study_key_knowledge_points`; it is not part of
+  /// the import/export JSON. Marking does not require the knowledge point to
+  /// exist, so marks may be written before an import or kept for a missing
+  /// item. With `isKey: true` an existing mark keeps its original
+  /// `created_at` (the operation is idempotent); a new mark records
+  /// `(now ?? DateTime.now()).toUtc().toIso8601String()`. With `isKey: false`
+  /// the mark is deleted and a missing mark is a no-op. An empty [id] throws
+  /// [ArgumentError]. Each write is one atomic SQL statement.
+  Future<void> setKnowledgePointKey(
+    String id,
+    bool isKey, {
+    DateTime? now,
+  }) async {
+    _requireId(id);
+    if (!isKey) {
+      await _db.delete(
+        'study_key_knowledge_points',
+        where: 'knowledge_point_id = ?',
+        whereArgs: [id],
+      );
+      return;
+    }
+    final timestamp = (now ?? DateTime.now()).toUtc().toIso8601String();
+    await _db.rawInsert(
+      'INSERT OR IGNORE INTO study_key_knowledge_points '
+      '(knowledge_point_id, created_at) VALUES (?, ?)',
+      [id, timestamp],
+    );
+  }
+
+  /// Whether [id] has a local key mark.
+  ///
+  /// Only the mark table is consulted, so a mark for a knowledge point that is
+  /// missing from `knowledge_points` is still reported as `true`. An empty
+  /// [id] throws [ArgumentError].
+  Future<bool> isKnowledgePointKey(String id) async {
+    _requireId(id);
+    final rows = await _db.query(
+      'study_key_knowledge_points',
+      columns: ['knowledge_point_id'],
+      where: 'knowledge_point_id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  /// Returns every marked knowledge point id as an unmodifiable [Set].
+  ///
+  /// Missing knowledge points are not filtered out. The returned set is a
+  /// snapshot and does not change when marks are updated later.
+  Future<Set<String>> getKeyKnowledgePointIds() async {
+    final rows = await _db.rawQuery(
+      'SELECT knowledge_point_id FROM study_key_knowledge_points',
+    );
+    return Set<String>.unmodifiable(
+      rows.map((row) => row['knowledge_point_id']! as String),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Deletion with reference cleanup
+  // ---------------------------------------------------------------------------
+
+  /// Deletes the knowledge point [id] and cleans up every reference in a
+  /// single transaction.
+  ///
+  /// Returns the number of knowledge point rows removed: `1` when it existed,
+  /// `0` when it did not. An empty [id] throws [ArgumentError]. The cleanup
+  /// rules are documented on [deleteKnowledgePoints].
+  Future<int> deleteKnowledgePoint(String id) async {
+    _requireId(id);
+    return deleteKnowledgePoints([id]);
+  }
+
+  /// Deletes every knowledge point in [ids] in a single transaction and
+  /// returns the number of knowledge point rows actually removed.
+  ///
+  /// An empty id anywhere in [ids] throws [ArgumentError] before anything is
+  /// written. Duplicate ids are collapsed and missing ids are no-ops, so the
+  /// returned count only includes rows that existed. Cleanup still applies to
+  /// every id in [ids] even when its knowledge point row is missing, so orphan
+  /// links, note links and key marks for an explicitly deleted id are removed
+  /// as well. For every id the same transaction:
+  ///
+  /// 1. removes all `question_kp_links` rows (every source and status);
+  /// 2. removes the id from every question's `knowledge_point_ids_json`
+  ///    (the import declaration); questions that do not mention it are not
+  ///    updated, and all other question columns are left untouched;
+  /// 3. removes the id from every surviving knowledge point's
+  ///    `prerequisite_ids_json` and `related_ids_json`; rows that do not
+  ///    mention it are not updated, and the rows being deleted are not
+  ///    rewritten;
+  /// 4. removes `study_note_links` rows of type `knowledge_point` for the id
+  ///    (question links and other notes are kept);
+  /// 5. removes the id's local key mark;
+  /// 6. removes the knowledge point rows themselves.
+  ///
+  /// JSON arrays are decoded and filtered by exact string equality, so
+  /// deleting `KP-1` never removes `KP-10`. Invalid JSON in a scanned
+  /// reference column throws and rolls back the whole transaction. Answers,
+  /// other personal link rows, AI history, papers, assets, attachment files
+  /// and note files are untouched. Re-importing the original JSON can
+  /// recreate the deleted records and declarations, but never the local key
+  /// mark.
+  Future<int> deleteKnowledgePoints(Iterable<String> ids) async {
+    final unique = _uniqueIds(ids);
+    if (unique.isEmpty) return 0;
+    return _db.transaction((txn) async {
+      await _deleteIn(txn, 'question_kp_links', 'knowledge_point_id', unique);
+
+      // Import declarations on questions. Decode before filtering so an
+      // invalid or non-string array aborts (and rolls back) instead of being
+      // silently rewritten.
+      final questionRows = await txn.query(
+        'questions',
+        columns: ['id', 'knowledge_point_ids_json'],
+      );
+      for (final row in questionRows) {
+        final original = _decodeStringList(
+          row['knowledge_point_ids_json']! as String,
+        );
+        final filtered = original
+            .where((id) => !unique.contains(id))
+            .toList(growable: false);
+        if (filtered.length == original.length) continue;
+        await txn.update(
+          'questions',
+          {'knowledge_point_ids_json': jsonEncode(filtered)},
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+      }
+
+      // Prerequisite/related references on the knowledge points that survive.
+      final knowledgePointRows = await txn.query(
+        'knowledge_points',
+        columns: ['id', 'prerequisite_ids_json', 'related_ids_json'],
+      );
+      for (final row in knowledgePointRows) {
+        final knowledgePointId = row['id']! as String;
+        if (unique.contains(knowledgePointId)) continue;
+        final prerequisites = _decodeStringList(
+          row['prerequisite_ids_json']! as String,
+        );
+        final related = _decodeStringList(row['related_ids_json']! as String);
+        final filteredPrerequisites = prerequisites
+            .where((id) => !unique.contains(id))
+            .toList(growable: false);
+        final filteredRelated = related
+            .where((id) => !unique.contains(id))
+            .toList(growable: false);
+        final prerequisitesChanged =
+            filteredPrerequisites.length != prerequisites.length;
+        final relatedChanged = filteredRelated.length != related.length;
+        if (!prerequisitesChanged && !relatedChanged) continue;
+        await txn.update(
+          'knowledge_points',
+          {
+            if (prerequisitesChanged)
+              'prerequisite_ids_json': jsonEncode(filteredPrerequisites),
+            if (relatedChanged) 'related_ids_json': jsonEncode(filteredRelated),
+          },
+          where: 'id = ?',
+          whereArgs: [knowledgePointId],
+        );
+      }
+
+      await _deleteIn(
+        txn,
+        'study_note_links',
+        'item_id',
+        unique,
+        extraWhere: "item_type = 'knowledge_point'",
+      );
+      await _deleteIn(
+        txn,
+        'study_key_knowledge_points',
+        'knowledge_point_id',
+        unique,
+      );
+      return _deleteIn(txn, 'knowledge_points', 'id', unique);
+    });
+  }
+
+  /// Deletes the question [id] and its dependent rows in a single transaction.
+  ///
+  /// Returns the number of question rows removed: `1` when it existed, `0`
+  /// when it did not. An empty [id] throws [ArgumentError]. The cleanup rules
+  /// are documented on [deleteQuestions].
+  Future<int> deleteQuestion(String id) async {
+    _requireId(id);
+    return deleteQuestions([id]);
+  }
+
+  /// Deletes every question in [ids] in a single transaction and returns the
+  /// number of question rows actually removed.
+  ///
+  /// An empty id anywhere in [ids] throws [ArgumentError] before anything is
+  /// written. Duplicate ids are collapsed and missing ids are no-ops for the
+  /// returned count, though dependent rows of an explicitly listed missing id
+  /// are still cleaned up. For every id the transaction removes the question's
+  /// `question_kp_links` rows, its `ai_generations` rows and its
+  /// `study_note_links` rows (only `item_type = 'question'`), then the
+  /// question row itself. The dependent rows are deleted explicitly as well
+  /// as through `ON DELETE CASCADE`, so the result is the same even when
+  /// foreign keys are not enforced by the connection.
+  ///
+  /// The owning `question_papers` row is kept even when no questions remain.
+  /// Attachment files, assets, other questions and their links/AI records,
+  /// knowledge points, key marks and note links for other items are
+  /// untouched.
+  Future<int> deleteQuestions(Iterable<String> ids) async {
+    final unique = _uniqueIds(ids);
+    if (unique.isEmpty) return 0;
+    return _db.transaction((txn) async {
+      await _deleteIn(txn, 'question_kp_links', 'question_id', unique);
+      await _deleteIn(txn, 'ai_generations', 'question_id', unique);
+      await _deleteIn(
+        txn,
+        'study_note_links',
+        'item_id',
+        unique,
+        extraWhere: "item_type = 'question'",
+      );
+      return _deleteIn(txn, 'questions', 'id', unique);
+    });
+  }
+
   Future<List<StudyAssetRecord>> getAllAssetRecords() async {
     final rows = await _db.query('study_assets', orderBy: 'id');
     return rows
@@ -915,6 +1150,52 @@ void _requireItemId(String itemId) {
   if (itemId.isEmpty) {
     throw ArgumentError('itemId 不能为空');
   }
+}
+
+void _requireId(String id) {
+  if (id.isEmpty) {
+    throw ArgumentError('id 不能为空');
+  }
+}
+
+/// Validates every id before returning a de-duplicated, insertion-ordered set.
+Set<String> _uniqueIds(Iterable<String> ids) {
+  final unique = <String>{};
+  for (final id in ids) {
+    _requireId(id);
+    unique.add(id);
+  }
+  return unique;
+}
+
+/// Maximum number of bound ids per `DELETE ... WHERE ... IN (...)` statement.
+const int _deleteInChunkSize = 400;
+
+/// Deletes rows whose [column] is in [ids], chunked to stay well below
+/// SQLite's bound-variable limit, and returns the total number of rows removed.
+Future<int> _deleteIn(
+  DatabaseExecutor txn,
+  String table,
+  String column,
+  Set<String> ids, {
+  String? extraWhere,
+}) async {
+  final values = ids.toList(growable: false);
+  var deleted = 0;
+  for (var start = 0; start < values.length; start += _deleteInChunkSize) {
+    final end = start + _deleteInChunkSize;
+    final chunk = values.sublist(
+      start,
+      end > values.length ? values.length : end,
+    );
+    final placeholders = List.filled(chunk.length, '?').join(', ');
+    final where = [
+      '$column IN ($placeholders)',
+      if (extraWhere != null) extraWhere,
+    ].join(' AND ');
+    deleted += await txn.delete(table, where: where, whereArgs: chunk);
+  }
+  return deleted;
 }
 
 /// Strips trailing `/` from a directory prefix while keeping a lone `/`.

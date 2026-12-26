@@ -37,6 +37,11 @@ class KnowledgeListController extends ChangeNotifier {
   String? _subject;
   String? _query;
   List<String>? _chapterPath;
+  Set<String> _keyIds = const {};
+  Object? _keyError;
+  bool _onlyKey = false;
+  final Set<int> _difficulties = <int>{};
+  bool _includeUnmarkedDifficulty = false;
   int _loadToken = 0;
 
   bool get loading => _loading;
@@ -51,6 +56,14 @@ class KnowledgeListController extends ChangeNotifier {
   String? get subject => _subject;
   String get query => _query ?? '';
   List<String>? get selectedChapterPath => _chapterPath;
+  bool get onlyKey => _onlyKey;
+  bool get includeUnmarkedDifficulty => _includeUnmarkedDifficulty;
+  Set<int> get selectedDifficulties => Set.unmodifiable(_difficulties);
+  bool get hasDifficultyFilter =>
+      _difficulties.isNotEmpty || _includeUnmarkedDifficulty;
+  Object? get keyError => _keyError;
+  bool get hasKeyError => _keyError != null;
+  bool isKey(String id) => _keyIds.contains(id);
   int get totalCount => _points.length;
   int get filteredCount => _visible.length;
 
@@ -58,6 +71,9 @@ class KnowledgeListController extends ChangeNotifier {
       _grade != null ||
       _subject != null ||
       _chapterPath != null ||
+      _onlyKey ||
+      _difficulties.isNotEmpty ||
+      _includeUnmarkedDifficulty ||
       (_query?.trim().isNotEmpty ?? false);
 
   int get baseCount => _points
@@ -75,6 +91,14 @@ class KnowledgeListController extends ChangeNotifier {
     return path.join(' / ');
   }
 
+  String get difficultyLabel {
+    final parts = <String>[
+      for (final level in _difficulties.toList()..sort()) '$level 级',
+      if (_includeUnmarkedDifficulty) '未标记',
+    ];
+    return parts.isEmpty ? '全部难度' : parts.join('、');
+  }
+
   Future<void> load() async {
     final token = ++_loadToken;
     _loading = true;
@@ -90,8 +114,17 @@ class KnowledgeListController extends ChangeNotifier {
         points.addAll(page);
         if (page.length < _pageSize) break;
       }
+      Set<String> keyIds = const {};
+      Object? keyError;
+      try {
+        keyIds = await _repository.getKeyKnowledgePointIds();
+      } catch (error) {
+        keyError = error;
+      }
       if (token != _loadToken) return;
       _points = List.unmodifiable(points);
+      _keyIds = Set.unmodifiable(keyIds);
+      _keyError = keyError;
       _loading = false;
       _rebuildFacets();
       _applyFilters();
@@ -137,12 +170,65 @@ class KnowledgeListController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setOnlyKey(bool value) {
+    if (_onlyKey == value) return;
+    _onlyKey = value;
+    _applyFilters();
+    notifyListeners();
+  }
+
+  void toggleDifficulty(int level) {
+    if (level < 1 || level > 5) {
+      throw ArgumentError.value(level, 'level', '难度只能是 1–5');
+    }
+    if (!_difficulties.remove(level)) _difficulties.add(level);
+    _applyFilters();
+    notifyListeners();
+  }
+
+  void setIncludeUnmarkedDifficulty(bool value) {
+    if (_includeUnmarkedDifficulty == value) return;
+    _includeUnmarkedDifficulty = value;
+    _applyFilters();
+    notifyListeners();
+  }
+
+  void clearDifficultyFilter() {
+    if (!hasDifficultyFilter) return;
+    _difficulties.clear();
+    _includeUnmarkedDifficulty = false;
+    _applyFilters();
+    notifyListeners();
+  }
+
+  /// Toggles the local “key” flag, updates visible points immediately, and
+  /// rethrows storage errors without changing the in-memory state.
+  Future<bool> toggleKey(String id) async {
+    if (!_points.any((point) => point.id == id)) {
+      throw StateError('知识点不存在，无法标记重点。');
+    }
+    if (hasKeyError) {
+      throw StateError('重点标记状态读取失败，请先重试加载。');
+    }
+    final next = !_keyIds.contains(id);
+    await _repository.setKnowledgePointKey(id, next);
+    _keyIds = Set.unmodifiable(
+      next ? {..._keyIds, id} : ({..._keyIds}..remove(id)),
+    );
+    _applyFilters();
+    notifyListeners();
+    return next;
+  }
+
   void clearFilters() {
     if (!hasActiveFilters) return;
     _grade = null;
     _subject = null;
     _chapterPath = null;
     _query = '';
+    _onlyKey = false;
+    _difficulties.clear();
+    _includeUnmarkedDifficulty = false;
     _rebuildFacets();
     _applyFilters();
     notifyListeners();
@@ -214,6 +300,15 @@ class KnowledgeListController extends ChangeNotifier {
           .where((point) {
             if (_grade != null && point.grade != _grade) return false;
             if (_subject != null && point.subject != _subject) return false;
+            if (_onlyKey && !_keyIds.contains(point.id)) return false;
+            if (hasDifficultyFilter) {
+              final difficulty = point.difficulty;
+              if (difficulty == null) {
+                if (!_includeUnmarkedDifficulty) return false;
+              } else if (!_difficulties.contains(difficulty)) {
+                return false;
+              }
+            }
             final selected = _chapterPath;
             if (selected != null) {
               if (selected.isEmpty) {

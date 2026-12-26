@@ -16,7 +16,7 @@ void main() {
     await context.dispose();
   });
 
-  test('创建版本 2 的全部学习库表和索引', () async {
+  test('创建版本 3 的全部学习库表和索引', () async {
     final db = context.data.database.database;
     final tableRows = await db.rawQuery(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -33,16 +33,17 @@ void main() {
         'study_assets',
         'ai_generations',
         'study_note_links',
+        'study_key_knowledge_points',
       }),
     );
     final versionRows = await db.rawQuery('PRAGMA user_version');
-    expect(StudyDatabase.currentVersion, 2);
-    expect(versionRows.first['user_version'], 2);
+    expect(StudyDatabase.currentVersion, 3);
+    expect(versionRows.first['user_version'], 3);
     final migrations = await db.query(
       'study_schema_migrations',
       orderBy: 'version',
     );
-    expect(migrations.map((row) => row['version']), [1, 2]);
+    expect(migrations.map((row) => row['version']), [1, 2, 3]);
     final foreignKeys = await db.rawQuery('PRAGMA foreign_keys');
     expect(foreignKeys.first['foreign_keys'], 1);
 
@@ -50,37 +51,72 @@ void main() {
       "SELECT name FROM sqlite_master WHERE type = 'index' "
       "AND name LIKE 'idx_study_%'",
     );
-    expect(indexes.length, greaterThanOrEqualTo(9));
+    expect(indexes.length, greaterThanOrEqualTo(10));
     expect(
       indexes.map((row) => row['name']! as String).toSet(),
-      contains('idx_study_note_links_item'),
+      containsAll(<String>[
+        'idx_study_note_links_item',
+        'idx_study_key_kps_created',
+      ]),
     );
     final noteIndex = await db.rawQuery(
       "SELECT tbl_name FROM sqlite_master WHERE type = 'index' "
       "AND name = 'idx_study_note_links_item'",
     );
     expect(noteIndex.single['tbl_name'], 'study_note_links');
+    final keyIndex = await db.rawQuery(
+      "SELECT tbl_name FROM sqlite_master WHERE type = 'index' "
+      "AND name = 'idx_study_key_kps_created'",
+    );
+    expect(keyIndex.single['tbl_name'], 'study_key_knowledge_points');
+    final keyIndexColumns = await db.rawQuery(
+      'PRAGMA index_info(idx_study_key_kps_created)',
+    );
+    expect(keyIndexColumns.map((row) => row['name']), ['created_at']);
+    final keyColumns = await db.rawQuery(
+      'PRAGMA table_info(study_key_knowledge_points)',
+    );
+    expect(keyColumns.map((row) => row['name']), [
+      'knowledge_point_id',
+      'created_at',
+    ]);
+    expect(
+      keyColumns
+          .where((row) => row['pk'] == 1)
+          .map((row) => row['name'])
+          .toList(),
+      ['knowledge_point_id'],
+    );
+    // A TEXT PRIMARY KEY is not reported as `NOT NULL` by `table_info`, so
+    // only the timestamp column is checked here.
+    expect(keyColumns.last['notnull'], 1);
+    // Deliberately no foreign key: marks may reference missing items and are
+    // cleaned up explicitly by the repository.
+    final keyForeignKeys = await db.rawQuery(
+      'PRAGMA foreign_key_list(study_key_knowledge_points)',
+    );
+    expect(keyForeignKeys, isEmpty);
   });
 
   test('不支持降级或未注册的目标版本', () async {
     final db = context.data.database.database;
     await expectLater(
-      StudyMigrations.migrate(db, from: 2, to: 0),
+      StudyMigrations.migrate(db, from: 3, to: 0),
       throwsStateError,
     );
     await expectLater(
-      StudyMigrations.migrate(db, from: 2, to: 1),
+      StudyMigrations.migrate(db, from: 3, to: 2),
       throwsStateError,
     );
     await expectLater(
-      StudyMigrations.migrate(db, from: 2, to: 3),
+      StudyMigrations.migrate(db, from: 3, to: 4),
       throwsStateError,
     );
     // Re-applying the current version is still a valid no-op.
-    await StudyMigrations.migrate(db, from: 2, to: 2);
+    await StudyMigrations.migrate(db, from: 3, to: 3);
   });
 
-  test('从 0 直接迁移到当前版本会依次执行 v1 和 v2', () async {
+  test('从 0 直接迁移到当前版本会依次执行 v1、v2 和 v3', () async {
     final factory = StudyDatabase.defaultFactory();
     final db = await factory.openDatabase(
       ':memory:',
@@ -96,16 +132,24 @@ void main() {
       'study_schema_migrations',
       orderBy: 'version',
     );
-    expect(migrations.map((row) => row['version']), [1, 2]);
+    expect(migrations.map((row) => row['version']), [1, 2, 3]);
     final tables = await db.rawQuery(
       "SELECT name FROM sqlite_master WHERE type = 'table'",
     );
     expect(
       tables.map((row) => row['name']),
-      containsAll(<String>['study_note_links', 'knowledge_points']),
+      containsAll(<String>[
+        'study_note_links',
+        'knowledge_points',
+        'study_key_knowledge_points',
+      ]),
     );
+    final keyColumns = await db.rawQuery(
+      'PRAGMA table_info(study_key_knowledge_points)',
+    );
+    expect(keyColumns, hasLength(2));
     await expectLater(
-      StudyMigrations.migrate(db, from: 2, to: 3),
+      StudyMigrations.migrate(db, from: 3, to: 4),
       throwsStateError,
     );
   });
@@ -195,7 +239,7 @@ void main() {
     );
   });
 
-  test('从版本 1 升级到版本 2 保留旧数据并启用 note_links', () async {
+  test('从版本 1 升级到当前版本保留旧数据并启用 note_links 与重点标记', () async {
     final dir = await Directory.systemTemp.createTemp(
       'saber_study_upgrade_test_',
     );
@@ -252,18 +296,23 @@ void main() {
       legacyTables.map((row) => row['name']),
       isNot(contains('study_note_links')),
     );
+    expect(
+      legacyTables.map((row) => row['name']),
+      isNot(contains('study_key_knowledge_points')),
+    );
     await legacy.close();
 
-    // Reopening through StudyDatabase runs v1 -> v2 and bumps user_version.
+    // Reopening through StudyDatabase runs v1 -> v2 -> v3 and bumps
+    // user_version.
     final upgraded = await StudyDatabase.open(paths, databaseFactory: factory);
     addTearDown(upgraded.close);
     final db = upgraded.database;
-    expect((await db.rawQuery('PRAGMA user_version')).first['user_version'], 2);
+    expect((await db.rawQuery('PRAGMA user_version')).first['user_version'], 3);
     final migrations = await db.query(
       'study_schema_migrations',
       orderBy: 'version',
     );
-    expect(migrations.map((row) => row['version']), [1, 2]);
+    expect(migrations.map((row) => row['version']), [1, 2, 3]);
     expect((await db.rawQuery('PRAGMA foreign_keys')).first['foreign_keys'], 1);
 
     final assets = await db.query(
@@ -318,5 +367,277 @@ void main() {
     );
     expect(reverse, hasLength(1));
     expect(reverse.single.notePath, notePath);
+
+    // The v3 table is also usable through the repository after the upgrade,
+    // including a mark for an item missing from the legacy library.
+    await repository.setKnowledgePointKey(
+      'KP-LEGACY',
+      true,
+      now: DateTime.utc(2025, 4, 1),
+    );
+    await repository.setKnowledgePointKey('KP-MISSING', true);
+    expect(await repository.isKnowledgePointKey('KP-LEGACY'), isTrue);
+    expect(await repository.isKnowledgePointKey('KP-MISSING'), isTrue);
+    expect(await repository.getKeyKnowledgePointIds(), {
+      'KP-LEGACY',
+      'KP-MISSING',
+    });
+    final keyRows = await db.query(
+      'study_key_knowledge_points',
+      where: 'knowledge_point_id = ?',
+      whereArgs: ['KP-LEGACY'],
+    );
+    expect(keyRows.single['created_at'], '2025-04-01T00:00:00.000Z');
+  });
+
+  test('从版本 2 升级到版本 3 保留全部旧数据并启用重点标记', () async {
+    final dir = await Directory.systemTemp.createTemp(
+      'saber_study_v2_upgrade_test_',
+    );
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final paths = StudyStoragePaths(dir.path);
+    final factory = StudyDatabase.defaultFactory();
+
+    // Build a real version-2 database using only the legacy migrations.
+    final legacy = await factory.openDatabase(
+      paths.databasePath,
+      options: OpenDatabaseOptions(
+        version: 2,
+        onConfigure: (db) async {
+          await db.execute('PRAGMA foreign_keys = ON');
+        },
+        onCreate: (db, version) async {
+          await StudyMigrations.migrate(db, from: 0, to: 2);
+        },
+      ),
+    );
+    addTearDown(() async {
+      if (legacy.isOpen) await legacy.close();
+    });
+
+    await legacy.insert('study_assets', {
+      'id': 'ASSET-V2',
+      'sha256': 'v2-sha',
+      'mime': 'image/png',
+      'byte_size': 12,
+      'local_path': 'assets/v2.png',
+      'created_at': '2025-01-01T00:00:00.000Z',
+      'updated_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('knowledge_points', {
+      'id': 'KP-V2-1',
+      'grade': '七年级',
+      'subject': '数学',
+      'chapter_path_json': '["第一章"]',
+      'title': '旧知识点一',
+      'content': '旧内容一',
+      'keywords_json': '["旧关键词"]',
+      'difficulty': 2,
+      'prerequisite_ids_json': '[]',
+      'related_ids_json': '["KP-V2-2"]',
+      'asset_ids_json': '[]',
+      'created_at': '2025-01-01T00:00:00.000Z',
+      'updated_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('knowledge_points', {
+      'id': 'KP-V2-2',
+      'grade': '七年级',
+      'subject': '数学',
+      'chapter_path_json': '["第一章"]',
+      'title': '旧知识点二',
+      'content': '旧内容二',
+      'keywords_json': '[]',
+      'difficulty': 3,
+      'prerequisite_ids_json': '["KP-V2-1"]',
+      'related_ids_json': '[]',
+      'asset_ids_json': '[]',
+      'created_at': '2025-01-01T00:00:00.000Z',
+      'updated_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('question_papers', {
+      'id': 'PAPER-V2',
+      'title': '旧试卷',
+      'grade': '七年级',
+      'subject': '数学',
+      'created_at': '2025-01-01T00:00:00.000Z',
+      'updated_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('questions', {
+      'id': 'Q-V2',
+      'paper_id': 'PAPER-V2',
+      'type': 'short_answer',
+      'stem': '旧题干',
+      'options_json': '[]',
+      'answer': '旧答案',
+      'explanation': '旧解析',
+      'knowledge_point_ids_json': '["KP-V2-1","KP-V2-2"]',
+      'asset_ids_json': '["ASSET-V2"]',
+      'created_at': '2025-01-01T00:00:00.000Z',
+      'updated_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('question_kp_links', {
+      'question_id': 'Q-V2',
+      'knowledge_point_id': 'KP-V2-1',
+      'source': 'imported',
+      'status': 'confirmed',
+      'created_at': '2025-01-01T00:00:00.000Z',
+      'updated_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('question_kp_links', {
+      'question_id': 'Q-V2',
+      'knowledge_point_id': 'KP-V2-2',
+      'source': 'manual',
+      'status': 'confirmed',
+      'reason': '旧人工关联',
+      'created_at': '2025-01-01T00:00:00.000Z',
+      'updated_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('ai_generations', {
+      'id': 'AI-V2',
+      'question_id': 'Q-V2',
+      'model': 'legacy-model',
+      'prompt_version': '1',
+      'generated_at': '2025-01-01T00:00:00.000Z',
+      'raw_response': '{}',
+      'answer': '旧AI答案',
+      'explanation_markdown': '旧AI解析',
+      'suggested_links_json': '[]',
+      'insufficient_basis': 0,
+      'adopted': 1,
+      'created_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('study_note_links', {
+      'note_path': '/旧笔记',
+      'item_type': 'knowledge_point',
+      'item_id': 'KP-V2-1',
+      'created_at': '2025-01-01T00:00:00.000Z',
+    });
+    await legacy.insert('study_note_links', {
+      'note_path': '/旧笔记',
+      'item_type': 'question',
+      'item_id': 'Q-V2',
+      'created_at': '2025-01-01T00:00:00.000Z',
+    });
+
+    expect(
+      (await legacy.rawQuery('PRAGMA user_version')).first['user_version'],
+      2,
+    );
+    final legacyTables = await legacy.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table'",
+    );
+    expect(
+      legacyTables.map((row) => row['name']),
+      isNot(contains('study_key_knowledge_points')),
+    );
+    final legacyMigrations = await legacy.query(
+      'study_schema_migrations',
+      orderBy: 'version',
+    );
+    expect(legacyMigrations.map((row) => row['version']), [1, 2]);
+    await legacy.close();
+
+    // Reopening through StudyDatabase runs only v2 -> v3 and bumps
+    // user_version.
+    final upgraded = await StudyDatabase.open(paths, databaseFactory: factory);
+    addTearDown(upgraded.close);
+    final db = upgraded.database;
+    expect((await db.rawQuery('PRAGMA user_version')).first['user_version'], 3);
+    expect((await db.rawQuery('PRAGMA foreign_keys')).first['foreign_keys'], 1);
+    final migrations = await db.query(
+      'study_schema_migrations',
+      orderBy: 'version',
+    );
+    expect(migrations.map((row) => row['version']), [1, 2, 3]);
+
+    // Every old row is still present and unchanged.
+    final assets = await db.query('study_assets');
+    expect(assets, hasLength(1));
+    expect(assets.single['id'], 'ASSET-V2');
+    expect(assets.single['sha256'], 'v2-sha');
+    expect(assets.single['local_path'], 'assets/v2.png');
+    final knowledgePoints = await db.query('knowledge_points', orderBy: 'id');
+    expect(knowledgePoints.map((row) => row['id']), ['KP-V2-1', 'KP-V2-2']);
+    expect(knowledgePoints.first['title'], '旧知识点一');
+    expect(knowledgePoints.first['content'], '旧内容一');
+    expect(knowledgePoints.first['related_ids_json'], '["KP-V2-2"]');
+    expect(knowledgePoints.last['prerequisite_ids_json'], '["KP-V2-1"]');
+    final papers = await db.query('question_papers');
+    expect(papers.single['title'], '旧试卷');
+    final questions = await db.query('questions');
+    expect(questions, hasLength(1));
+    expect(questions.single['stem'], '旧题干');
+    expect(questions.single['answer'], '旧答案');
+    expect(
+      questions.single['knowledge_point_ids_json'],
+      '["KP-V2-1","KP-V2-2"]',
+    );
+    final links = await db.query(
+      'question_kp_links',
+      orderBy: 'knowledge_point_id',
+    );
+    expect(links.map((row) => row['knowledge_point_id']), [
+      'KP-V2-1',
+      'KP-V2-2',
+    ]);
+    expect(links.map((row) => row['source']), ['imported', 'manual']);
+    expect(links.last['reason'], '旧人工关联');
+    final generations = await db.query('ai_generations');
+    expect(generations, hasLength(1));
+    expect(generations.single['id'], 'AI-V2');
+    final noteLinks = await db.query('study_note_links', orderBy: 'item_type');
+    expect(noteLinks, hasLength(2));
+    expect(noteLinks.map((row) => row['note_path']).toSet(), {'/旧笔记'});
+
+    // The new table and its index exist with the expected shape.
+    final keyColumns = await db.rawQuery(
+      'PRAGMA table_info(study_key_knowledge_points)',
+    );
+    expect(keyColumns.map((row) => row['name']), [
+      'knowledge_point_id',
+      'created_at',
+    ]);
+    expect(
+      await db.rawQuery('PRAGMA foreign_key_list(study_key_knowledge_points)'),
+      isEmpty,
+    );
+    final keyIndexes = await db.rawQuery(
+      "SELECT tbl_name FROM sqlite_master WHERE type = 'index' "
+      "AND name = 'idx_study_key_kps_created'",
+    );
+    expect(keyIndexes.single['tbl_name'], 'study_key_knowledge_points');
+
+    // The new table is usable through the repository after the upgrade.
+    final repository = StudyRepository(upgraded);
+    await repository.setKnowledgePointKey(
+      'KP-V2-1',
+      true,
+      now: DateTime.utc(2025, 5, 1, 8),
+    );
+    await repository.setKnowledgePointKey('KP-NOT-IMPORTED', true);
+    expect(await repository.isKnowledgePointKey('KP-V2-1'), isTrue);
+    expect(await repository.isKnowledgePointKey('KP-V2-2'), isFalse);
+    expect(await repository.getKeyKnowledgePointIds(), {
+      'KP-V2-1',
+      'KP-NOT-IMPORTED',
+    });
+    final keyRows = await db.query(
+      'study_key_knowledge_points',
+      orderBy: 'knowledge_point_id',
+    );
+    expect(keyRows, hasLength(2));
+    expect(
+      keyRows.firstWhere(
+        (row) => row['knowledge_point_id'] == 'KP-V2-1',
+      )['created_at'],
+      '2025-05-01T08:00:00.000Z',
+    );
+
+    // Old data is still intact after using the new table.
+    expect(await repository.getKnowledgePoint('KP-V2-1'), isNotNull);
+    expect(await repository.getQuestion('Q-V2'), isNotNull);
+    expect(await repository.countAiGenerations(), 1);
   });
 }

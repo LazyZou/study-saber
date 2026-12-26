@@ -12,6 +12,7 @@ import 'package:saber/study/knowledge/knowledge_detail_page.dart';
 import 'package:saber/study/knowledge/knowledge_list_controller.dart';
 import 'package:saber/study/notes/study_note_generate_dialog.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
+import 'package:saber/study/widgets/study_delete_dialog.dart';
 import 'package:study_core/study_core.dart';
 
 /// Knowledge-base browser: search, grade/subject filters, chapter tree and
@@ -39,6 +40,7 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
   bool _importing = false;
   bool _exporting = false;
   bool _selectionMode = false;
+  bool _deleting = false;
   final List<String> _selectedIds = [];
 
   @override
@@ -110,12 +112,113 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
     );
   }
 
-  void _openDetail(KnowledgePoint point) {
-    Navigator.of(context).push(
+  Future<void> _openDetail(KnowledgePoint point) async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => KnowledgeDetailPage(
           dataLayer: widget.dataLayer,
           knowledgePoint: point,
+        ),
+      ),
+    );
+    if (mounted) await _controller.load();
+  }
+
+  Future<void> _toggleKey(KnowledgePoint point) async {
+    try {
+      final marked = await _controller.toggleKey(point.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(marked ? '已标记为重点' : '已取消重点标记')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('更新重点标记失败：$error')));
+    }
+  }
+
+  Future<void> _deleteSelected() async {
+    if (_selectedIds.isEmpty || _deleting) return;
+    final count = _selectedIds.length;
+    final confirmed = await showStudyDeleteConfirmDialog(
+      context,
+      itemLabel: '知识点',
+      count: count,
+    );
+    if (!confirmed || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final deleted = await widget.dataLayer.repository.deleteKnowledgePoints(
+        List<String>.of(_selectedIds),
+      );
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      _exitSelectionMode();
+      await _controller.load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('已删除 $deleted 个知识点')));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('删除知识点失败：$error')));
+    }
+  }
+
+  Future<void> _openDifficultyDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('按难度筛选'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var level = 1; level <= 5; level++)
+                  CheckboxListTile(
+                    key: ValueKey('study-difficulty-option-$level'),
+                    value: _controller.selectedDifficulties.contains(level),
+                    onChanged: (_) => setDialogState(
+                      () => _controller.toggleDifficulty(level),
+                    ),
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: Text('$level 级'),
+                  ),
+                CheckboxListTile(
+                  key: const ValueKey('study-difficulty-option-unmarked'),
+                  value: _controller.includeUnmarkedDifficulty,
+                  onChanged: (value) => setDialogState(
+                    () => _controller.setIncludeUnmarkedDifficulty(
+                      value ?? false,
+                    ),
+                  ),
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('未标记难度'),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('study-difficulty-clear'),
+              onPressed: () =>
+                  setDialogState(_controller.clearDifficultyFilter),
+              child: const Text('清除难度'),
+            ),
+            FilledButton(
+              key: const ValueKey('study-difficulty-done'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('完成'),
+            ),
+          ],
         ),
       ),
     );
@@ -283,7 +386,7 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
             : [
                 IconButton(
                   key: const ValueKey('study-knowledge-select-note'),
-                  tooltip: '多选生成学习笔记',
+                  tooltip: '多选（生成笔记/删除）',
                   onPressed: _enterSelectionMode,
                   icon: const Icon(Icons.note_add_outlined),
                 ),
@@ -308,29 +411,69 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
                 color: Theme.of(context).colorScheme.surfaceContainerLow,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: Text(
-                          '已选 ${_selectedIds.length} 个知识点，将按选择顺序写入同一份笔记',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '已选 ${_selectedIds.length} 个知识点',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                          TextButton(
+                            key: const ValueKey(
+                              'study-knowledge-selection-clear',
+                            ),
+                            onPressed: _selectedIds.isEmpty || _deleting
+                                ? null
+                                : () => setState(_selectedIds.clear),
+                            child: const Text('清空'),
+                          ),
+                        ],
                       ),
-                      TextButton(
-                        key: const ValueKey('study-knowledge-selection-clear'),
-                        onPressed: _selectedIds.isEmpty
-                            ? null
-                            : () => setState(_selectedIds.clear),
-                        child: const Text('清空'),
-                      ),
-                      const SizedBox(width: 6),
-                      FilledButton.icon(
-                        key: const ValueKey('study-knowledge-generate-note'),
-                        onPressed: _selectedIds.isEmpty
-                            ? null
-                            : _generateNoteFromSelection,
-                        icon: const Icon(Icons.note_add_outlined, size: 19),
-                        label: const Text('生成笔记'),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const ValueKey(
+                                'study-knowledge-selection-delete',
+                              ),
+                              onPressed: _selectedIds.isEmpty || _deleting
+                                  ? null
+                                  : _deleteSelected,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .error,
+                              ),
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 19,
+                              ),
+                              label: const Text('删除选中'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton.icon(
+                              key: const ValueKey(
+                                'study-knowledge-generate-note',
+                              ),
+                              onPressed: _selectedIds.isEmpty || _deleting
+                                  ? null
+                                  : _generateNoteFromSelection,
+                              icon: const Icon(
+                                Icons.note_add_outlined,
+                                size: 19,
+                              ),
+                              label: const Text('生成笔记'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -506,6 +649,32 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
                   ),
                 ),
               ),
+            OutlinedButton.icon(
+              key: const ValueKey('study-difficulty-filter'),
+              onPressed: _openDifficultyDialog,
+              icon: const Icon(Icons.tune_rounded, size: 18),
+              label: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 190),
+                child: Text(
+                  '难度：${controller.difficultyLabel}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            FilterChip(
+              key: const ValueKey('study-key-filter'),
+              selected: controller.onlyKey,
+              onSelected: controller.hasKeyError ? null : controller.setOnlyKey,
+              avatar: Icon(
+                controller.onlyKey
+                    ? Icons.star_rounded
+                    : Icons.star_border_rounded,
+                size: 18,
+                color: controller.onlyKey ? Colors.amber.shade700 : null,
+              ),
+              label: const Text('只看重点'),
+            ),
             if (controller.hasActiveFilters)
               TextButton.icon(
                 key: const ValueKey('study-clear-filters'),
@@ -515,6 +684,26 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
               ),
           ],
         ),
+        if (controller.hasKeyError)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline_rounded,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 6),
+                const Expanded(child: Text('重点标记读取失败，可重试加载。')),
+                TextButton(
+                  key: const ValueKey('study-retry-keys'),
+                  onPressed: () => unawaited(controller.load()),
+                  child: const Text('重试'),
+                ),
+              ],
+            ),
+          ),
         const SizedBox(height: 4),
       ],
     );
@@ -572,6 +761,10 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
         return _KnowledgeTile(
           key: ValueKey('study-kp-${point.id}'),
           point: point,
+          isKey: _controller.isKey(point.id),
+          onToggleKey: _selectionMode || _deleting || _controller.hasKeyError
+              ? null
+              : () => _toggleKey(point),
           selected: _selectionMode ? _selectedIds.contains(point.id) : null,
           onTap: _selectionMode
               ? () => _toggleSelected(point)
@@ -634,11 +827,15 @@ class _KnowledgeTile extends StatelessWidget {
     required this.point,
     required this.onTap,
     this.selected,
+    this.isKey = false,
+    this.onToggleKey,
   });
 
   final KnowledgePoint point;
   final VoidCallback onTap;
   final bool? selected;
+  final bool isKey;
+  final VoidCallback? onToggleKey;
 
   @override
   Widget build(BuildContext context) {
@@ -680,6 +877,24 @@ class _KnowledgeTile extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (onToggleKey != null)
+                    IconButton(
+                      key: ValueKey('study-kp-key-toggle-${point.id}'),
+                      tooltip: isKey ? '取消重点' : '标记为重点',
+                      onPressed: onToggleKey,
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        isKey ? Icons.star_rounded : Icons.star_border_rounded,
+                        color: isKey
+                            ? Colors.amber.shade700
+                            : colors.onSurfaceVariant,
+                      ),
+                    ),
                   if (point.difficulty != null) ...[
                     const SizedBox(width: 8),
                     Container(

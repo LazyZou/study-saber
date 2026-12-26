@@ -11,6 +11,7 @@ import 'package:saber/study/notes/study_note_generate_dialog.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
 import 'package:saber/study/questions/question_detail_page.dart';
 import 'package:saber/study/questions/question_list_controller.dart';
+import 'package:saber/study/widgets/study_delete_dialog.dart';
 import 'package:study_core/study_core.dart';
 
 String studyQuestionTypeLabel(StudyQuestionType type) {
@@ -53,6 +54,7 @@ class _QuestionListPageState extends State<QuestionListPage> {
   bool _importing = false;
   bool _exporting = false;
   bool _selectionMode = false;
+  bool _deleting = false;
   final List<String> _selectedIds = [];
 
   @override
@@ -208,6 +210,37 @@ class _QuestionListPageState extends State<QuestionListPage> {
     }
   }
 
+  Future<void> _deleteSelected() async {
+    if (_selectedIds.isEmpty || _deleting) return;
+    final count = _selectedIds.length;
+    final confirmed = await showStudyDeleteConfirmDialog(
+      context,
+      itemLabel: '题目',
+      count: count,
+    );
+    if (!confirmed || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      final deleted = await widget.dataLayer.repository.deleteQuestions(
+        List<String>.of(_selectedIds),
+      );
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      _exitSelectionMode();
+      await _controller.load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('已删除 $deleted 道题目')));
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('删除题目失败：$error')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -237,7 +270,7 @@ class _QuestionListPageState extends State<QuestionListPage> {
             : [
                 IconButton(
                   key: const ValueKey('study-question-select-note'),
-                  tooltip: '多选生成学习笔记',
+                  tooltip: '多选（生成笔记/删除）',
                   onPressed: _enterSelectionMode,
                   icon: const Icon(Icons.note_add_outlined),
                 ),
@@ -262,29 +295,69 @@ class _QuestionListPageState extends State<QuestionListPage> {
                 color: Theme.of(context).colorScheme.surfaceContainerLow,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: Text(
-                          '已选 ${_selectedIds.length} 道题，将按选择顺序写入同一份笔记',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '已选 ${_selectedIds.length} 道题目',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                          TextButton(
+                            key: const ValueKey(
+                              'study-question-selection-clear',
+                            ),
+                            onPressed: _selectedIds.isEmpty || _deleting
+                                ? null
+                                : () => setState(_selectedIds.clear),
+                            child: const Text('清空'),
+                          ),
+                        ],
                       ),
-                      TextButton(
-                        key: const ValueKey('study-question-selection-clear'),
-                        onPressed: _selectedIds.isEmpty
-                            ? null
-                            : () => setState(_selectedIds.clear),
-                        child: const Text('清空'),
-                      ),
-                      const SizedBox(width: 6),
-                      FilledButton.icon(
-                        key: const ValueKey('study-question-generate-note'),
-                        onPressed: _selectedIds.isEmpty
-                            ? null
-                            : _generateNoteFromSelection,
-                        icon: const Icon(Icons.note_add_outlined, size: 19),
-                        label: const Text('生成笔记'),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              key: const ValueKey(
+                                'study-question-selection-delete',
+                              ),
+                              onPressed: _selectedIds.isEmpty || _deleting
+                                  ? null
+                                  : _deleteSelected,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .error,
+                              ),
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 19,
+                              ),
+                              label: const Text('删除选中'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: FilledButton.icon(
+                              key: const ValueKey(
+                                'study-question-generate-note',
+                              ),
+                              onPressed: _selectedIds.isEmpty || _deleting
+                                  ? null
+                                  : _generateNoteFromSelection,
+                              icon: const Icon(
+                                Icons.note_add_outlined,
+                                size: 19,
+                              ),
+                              label: const Text('生成笔记'),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

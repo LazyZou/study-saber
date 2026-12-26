@@ -159,4 +159,76 @@ void main() {
       expect(controller.filteredCount, 0);
     },
   );
+
+  test(
+    'filters by multiple difficulties, unmarked difficulty and key flag',
+    () async {
+      await importKnowledgePoints(harness.dataLayer, [
+        makeKnowledgePoint(
+          id: 'MATH-7-UNMARKED',
+          grade: '七年级',
+          subject: '数学',
+          title: '未标注难度的知识点',
+          content: '用于验证未标记难度筛选。',
+        ),
+      ]);
+      await controller.load();
+      expect(controller.totalCount, 6);
+      expect(controller.hasDifficultyFilter, isFalse);
+      expect(controller.difficultyLabel, '全部难度');
+
+      controller.toggleDifficulty(3);
+      expect(controller.hasDifficultyFilter, isTrue);
+      expect(controller.difficultyLabel, '3 级');
+      expect(controller.visiblePoints.map((point) => point.id), [
+        'MATH-7-MUL',
+        'MATH-8-FUNC',
+      ]);
+
+      controller.setIncludeUnmarkedDifficulty(true);
+      expect(controller.difficultyLabel, '3 级、未标记');
+      expect(
+        controller.visiblePoints.map((point) => point.id),
+        unorderedEquals(['MATH-7-MUL', 'MATH-8-FUNC', 'MATH-7-UNMARKED']),
+      );
+
+      controller.toggleDifficulty(1);
+      expect(controller.visiblePoints.map((point) => point.id).toSet(), {
+        'MATH-7-MUL',
+        'MATH-8-FUNC',
+        'MATH-7-UNMARKED',
+        'PHYS-8-FORCE',
+      });
+
+      controller.setOnlyKey(true);
+      expect(controller.hasActiveFilters, isTrue);
+      expect(controller.visiblePoints, isEmpty);
+      expect(await controller.toggleKey('MATH-7-MUL'), isTrue);
+      expect(controller.isKey('MATH-7-MUL'), isTrue);
+      expect(controller.visiblePoints.single.id, 'MATH-7-MUL');
+
+      await controller.load();
+      expect(controller.isKey('MATH-7-MUL'), isTrue);
+      expect(controller.onlyKey, isTrue);
+      expect(controller.selectedDifficulties, {1, 3});
+      expect(controller.includeUnmarkedDifficulty, isTrue);
+      expect(controller.visiblePoints.single.id, 'MATH-7-MUL');
+
+      expect(await controller.toggleKey('MATH-7-MUL'), isFalse);
+      expect(controller.isKey('MATH-7-MUL'), isFalse);
+      expect(controller.visiblePoints, isEmpty);
+
+      controller.clearFilters();
+      expect(controller.hasActiveFilters, isFalse);
+      expect(controller.onlyKey, isFalse);
+      expect(controller.hasDifficultyFilter, isFalse);
+      expect(controller.filteredCount, 6);
+
+      expect(() => controller.toggleDifficulty(0), throwsArgumentError);
+      await expectLater(
+        controller.toggleKey('NOT-EXIST'),
+        throwsA(isA<StateError>()),
+      );
+    },
+  );
 }

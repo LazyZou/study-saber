@@ -11,6 +11,7 @@ import 'package:saber/study/knowledge/knowledge_detail_page.dart';
 import 'package:saber/study/notes/study_related_notes_card.dart';
 import 'package:saber/study/questions/question_list_page.dart'
     show studyQuestionTypeLabel;
+import 'package:saber/study/widgets/study_delete_dialog.dart';
 import 'package:saber/study/widgets/study_markdown.dart';
 import 'package:study_core/study_core.dart';
 
@@ -49,11 +50,35 @@ class _QuestionDetailPageState extends State<QuestionDetailPage> {
   Object? _error;
   bool _showAnswers = false;
   bool _aiWorking = false;
+  bool _deleting = false;
   String? _aiError;
   List<String> _droppedSuggestions = const [];
   int _loadToken = 0;
 
   StudyRepository get _repository => widget.dataLayer.repository;
+
+  Future<void> _deleteQuestion() async {
+    final question = _question;
+    if (question == null || _deleting) return;
+    final confirmed = await showStudyDeleteConfirmDialog(
+      context,
+      itemLabel: '题目',
+      count: 1,
+      itemTitle: question.order == null ? question.id : '第 ${question.order} 题',
+    );
+    if (!confirmed || !mounted) return;
+    setState(() => _deleting = true);
+    try {
+      await _repository.deleteQuestion(question.id);
+      if (!mounted) return;
+      _showSnack('已删除题目');
+      Navigator.of(context).pop();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _deleting = false);
+      _showSnack('删除题目失败：$error');
+    }
+  }
 
   @override
   void initState() {
@@ -320,7 +345,25 @@ class _QuestionDetailPageState extends State<QuestionDetailPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('题目详情')),
+      appBar: AppBar(
+        title: const Text('题目详情'),
+        bottom: _deleting
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(3),
+                child: LinearProgressIndicator(minHeight: 3),
+              )
+            : null,
+        actions: [
+          IconButton(
+            key: const ValueKey('study-question-detail-delete'),
+            tooltip: '删除题目',
+            onPressed: _loading || _notFound || _question == null || _deleting
+                ? null
+                : _deleteQuestion,
+            icon: const Icon(Icons.delete_outline_rounded),
+          ),
+        ],
+      ),
       body: SafeArea(child: _buildBody(context)),
     );
   }

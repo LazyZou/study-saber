@@ -16,6 +16,8 @@
 
 > **v1.5 验证与重建**：`test/home_study_tab_test.dart`、`test/home_subpage_transition_test.dart`、`test/routes_test.dart` 共 **6 项通过**；改动文件 `flutter analyze` 无 error/warning（仅项目既有 info 风格提示）。Windows `flutter build windows --release --no-pub` 退出码 0（`Building Windows application... 299.6s`），重建后 `saber.exe` 82,944 字节（SHA-256 `4db7cb…c7021` 未变）、`data/app.so` 29,049,816 字节（SHA-256 `ba8158f561f708e29e6075f0216fd574eaa34a8200d4cb6655353ebdd247dcaa`）、`Saber-Study-Windows-x64.zip` 27,645,261 字节（SHA-256 `0db86a7a6fda1bc4e44db0fb5fc904065eca8c2dbeb1a51f0f4761ae59570b9a`）。Android 最终退出码 0（`assembleRelease` 410.5s，`Built ... app-release.apk (158.8MB)`），APK **166,552,245 字节**，SHA-256 `0fb8b9c34d53c688dadc606df62a2a5a770509285ecd3b34ea0ed91391575e5d`，v2 签名验证通过；Gradle/daemon 临时属性已恢复上游值，忽略的 `GeneratedPluginRegistrant.java` 保持不含开发插件版本。产物已同步 `lastRealease/`、设 Medium 标签并重生成 `SHA256SUMS.txt`。真机/真实 GUI 点击验收仍未进行。
 
+> **v1.6 学习库管理增强（2026-12-26 用户确认）**：知识库/题库新增本机彻底删除（详情单条 + 列表多选批量；事务清理关联；不删试卷/附件文件，笔记正文不变）；知识库新增难度多选筛选（1–5 级 + 未标记难度）与“重点”本机标记（详情/列表星标 + 只看重点，只存本机不导出 JSON）；数据库升级 **v3**（`study_key_knowledge_points`）。详见第 12 节。
+
 ## 1. 上游基线与个人分支
 
 - 上游仓库：<https://github.com/saber-notes/saber>
@@ -152,11 +154,11 @@ docs/study/
 
 ### 5.2 SQLite 与存储
 
-- `PRAGMA user_version = 2`，每次连接 `PRAGMA foreign_keys = ON`；`StudyMigrations` 按顺序执行 `_createVersion1` 与 `_createVersion2`（新增 `study_note_links`），未知版本/降级抛 `StateError`；`study_schema_migrations` 记录版本与时间。
+- `PRAGMA user_version = 3`，每次连接 `PRAGMA foreign_keys = ON`；`StudyMigrations` 按顺序执行 `_createVersion1`、`_createVersion2`（`study_note_links`）与 `_createVersion3`（`study_key_knowledge_points`），未知版本/降级抛 `StateError`；`study_schema_migrations` 记录版本与时间。
 - 数据目录（数据库 `study.db`，附件目录 `assets/`，独立于 Saber 笔记与笔记资产）：
   - 非 Windows 平台：`getApplicationSupportDirectory()/study`。
   - Windows：由 `StudyStorageResolver` 先调用应用支持目录（`%APPDATA%\com.adilhanney\Saber\study`）检查是否已有 `study.db`；**已有则继续使用该旧目录**（若旧目录不可写则停止初始化并提示，避免悄悄打开空白书库）。没有旧库时优先使用 `%USERPROFILE%\AppData\LocalLow\Saber\study`（Low/Medium/High 完整性进程都可写，且稳定不随启动权限切换）；随后依次尝试 `%LOCALAPPDATA%\Saber\study`、应用支持目录、`%TEMP%\Saber\study`；每个候选都先创建目录并写入/删除探针文件验证可写性。全部失败时抛出含中文说明与已尝试路径的 `StudyStorageException`。Windows 默认改用 LocalLow 是为了兼容本机发布进程以 Low Integrity 启动、无法写 Roaming AppData 的问题；原版路径只作为已有数据兼容。
-- 表：`knowledge_points`（年级/学科索引，引用 ID 列表为 JSON 文本）、`question_papers`、`questions`（`question_order`、`knowledge_point_ids_json`、`paper_id` 外键）、`question_kp_links`（`(question_id, knowledge_point_id)` 主键；`source` imported/manual/ai；`status` suggested/confirmed/ignored；reason/confidence/时间；CHECK imported/manual 必须 confirmed；知识点 ID 不设外键以保留未知引用）、`study_assets`（SHA-256、MIME、字节数、相对路径）、`ai_generations`（题目、模型、提示词版本、生成时间、原始/解析结果、建议 JSON、`insufficient_basis`、`adopted`；部分唯一索引每题最多一条 adopted；**不存 API Key**）、`study_note_links`（`note_path`、`item_type` knowledge_point/question、`item_id`、`created_at`；复合主键；`idx_study_note_links_item`；无外键以允许保留缺失来源）。
+- 表：`knowledge_points`（年级/学科索引，引用 ID 列表为 JSON 文本）、`question_papers`、`questions`（`question_order`、`knowledge_point_ids_json`、`paper_id` 外键）、`question_kp_links`（`(question_id, knowledge_point_id)` 主键；`source` imported/manual/ai；`status` suggested/confirmed/ignored；reason/confidence/时间；CHECK imported/manual 必须 confirmed；知识点 ID 不设外键以保留未知引用）、`study_assets`（SHA-256、MIME、字节数、相对路径）、`ai_generations`（题目、模型、提示词版本、生成时间、原始/解析结果、建议 JSON、`insufficient_basis`、`adopted`；部分唯一索引每题最多一条 adopted；**不存 API Key**）、`study_note_links`（`note_path`、`item_type` knowledge_point/question、`item_id`、`created_at`；复合主键；`idx_study_note_links_item`；无外键以允许保留缺失来源）、`study_key_knowledge_points`（`knowledge_point_id` 主键、`created_at`、索引 `idx_study_key_kps_created`；本机重点标记，无外键，不参与 JSON 导入导出）。
 
 ### 5.3 导入/导出与个人数据语义
 
@@ -374,3 +376,28 @@ flutter test --no-pub test/study -r expanded
 - 构建/产物（2026-12-25 v1.4 笔记关联版，已被 v1.5 首页入口重建覆盖；最新值见本文件顶部 v1.5 验证与 `lastRealease/SHA256SUMS.txt`）：Windows `flutter build windows --release --no-pub` 退出码 0（`Building Windows application... 227.2s`），`build/windows/x64/runner/Release` 经 robocopy 镜像到 `lastRealease/Saber-Study-Windows-x64` 并重新压缩为 `Saber-Study-Windows-x64.zip`（27,645,283 字节，SHA-256 `ced2a256710ede54fb2654d18fd28b5eacf9cf8e6d41731b0a04945b31ee94e9`）；`saber.exe` 82,944 字节（SHA-256 `4db7cb6da6dc1420b10304ce8d7ed67d81db840bab51977fca57d390372c7021`），`data/app.so` 29,049,816 字节（SHA-256 `9a070972821cad917fcb0bdc34dfe9556ccfaf87854032b129f4801a8001af45`）。`lastRealease` 目录/EXE/ZIP 已递归设置 Medium Integrity Label。Android `flutter build apk --release --no-pub` 最终退出码 0（`Running Gradle task 'assembleRelease'... 278.7s`，`✓ Built ... app-release.apk (158.8MB)`），APK **166,552,053 字节**，SHA-256 `96bb0a2cbb71bc3242b52468782a2b9cae98d0d09160d2f4e0a1377758cc63e7`，`apksigner verify --verbose` 通过（v2 true）；已复制到 `lastRealease/Saber-Study-Android.apk` 并更新 `SHA256SUMS.txt`。完整最新校验值以 `lastRealease/SHA256SUMS.txt` 为准。
 - Android 本机构建环境备注：Gradle 官方 wrapper 下载在本机报 PKIX 证书错误，遵循既有做法临时把 `android/gradle/wrapper/gradle-wrapper.properties` 指向本地 `.toolchain/downloads/gradle-9.5.0-all.zip`、`toolchainVendor` 设为 `MICROSOFT`，构建退出时已恢复上游值（`https://services.gradle.org/.../gradle-9.5.0-all.zip`、`JETBRAINS`）；首次构建因 `flutter pub get --offline` 重新生成的、被 `.gitignore` 忽略的 `android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java` 带入了开发依赖 `integration_test` 的 `IntegrationTestPlugin` 而 `compileReleaseJavaWithJavac` 报包不存在；恢复不含开发插件的生成注册文件后用 `--no-pub` 构建成功。此为环境/生成物问题，不涉及源码逻辑，生成注册文件不入版本库（`flutter pub get` 后再构建可能需要再次处理）。
 - **未人工验证**：真实 Windows/Android 界面中公式图片的视觉尺寸/对齐（行内公式高度、独立公式换行）、点击删除图片、键盘编辑、滚动保存重开、大资料多页实际外观；真实设备文件选择/安全存储/真实 AI 服务；原 Saber 手写/PDF/同步完整回归。自动化只能证明结构、DOM/Widget 与渲染无异常，不能替代上述人工验收。
+
+---
+
+## 12. 学习库管理增强：删除、难度筛选、重点标记（v1.6，2026-12-26 用户确认）
+
+### 12.1 范围与行为
+
+- **删除**：知识库知识点、题库题目均支持详情页单条删除和列表多选批量删除（底部“删除选中”）；须二次确认。不直接删除试卷，不删除附件文件；删除题目后试卷元数据保留（可能 0 题）。本机彻底删除：删除知识点会清理题目↔知识点所有链接行、题目 `knowledge_point_ids_json` 声明、其他知识点 `prerequisite_ids_json`/`related_ids_json` 引用、该 KP 的 `study_note_links` 与重点标记；删除题目会清理其 `question_kp_links`、`ai_generations`、题目 `study_note_links`。不改笔记正文/公式快照；导出 JSON 不再含已删条目；重新导入原 JSON 可恢复条目/关联但重点需重设。事务失败回滚；不存在 ID 删除 no-op（显式传入 ID 的遗留关联仍会清理）。
+- **难度筛选**：知识库筛选栏“难度”按钮弹窗可多选 1–5 级与“未标记难度”（OR），与年级/学科/章节/搜索/重点条件取交集；不选任何项为全部难度；清除筛选一并重置。题库不新增难度筛选。
+- **重点标记**：仅本机 SQLite 保存（不写/不导出 JSON、不进 AI 提示词、不同步）；详情 AppBar 星标与列表卡片星标可切换，失败提示并回滚；筛选栏“只看重点”FilterChip；导入/更新同 ID 保留状态，删除知识点则清除。
+
+### 12.2 代码变更
+
+- `packages/study_core`：v3 迁移创建 `study_key_knowledge_points(knowledge_point_id PRIMARY KEY, created_at)` + `idx_study_key_kps_created`（无外键），v1/v2 旧库顺序升级保留旧数据；仓储新增 `setKnowledgePointKey`、`isKnowledgePointKey`、`getKeyKnowledgePointIds`、`deleteKnowledgePoint`、`deleteKnowledgePoints`、`deleteQuestion`、`deleteQuestions`。删除用事务；批量按 400 个 ID 分块绑定，但整个调用仍在一个事务；重复 ID 去重、空 id 抛 `ArgumentError`；JSON 引用精确字符串过滤（`KP-1` 不误伤 `KP-10`），非法引用 JSON 抛错回滚。删除题目的清理显式删除关联/`ai_generations`/`study_note_links` 后再删题（外键关闭也一致）。导入/导出代码未改，new 表不被导入 upsert 触碰。
+- `lib/study/knowledge/knowledge_list_controller.dart`：新增 `onlyKey`、`selectedDifficulties`、`includeUnmarkedDifficulty`、`difficultyLabel`、`keyError`/`hasKeyError`、`isKey`、`setOnlyKey`、`toggleDifficulty`、`setIncludeUnmarkedDifficulty`、`clearDifficultyFilter`、`toggleKey`；`load` 读取重点 ID，失败时暴露 `keyError` 保留列表；过滤组合条件；`hasActiveFilters`/`clearFilters` 包含新条件。
+- `lib/study/knowledge/knowledge_list_page.dart`：难度弹窗、只看重点 chip、错误条+重试、卡片星标、多选底栏“删除选中”；`_openDetail` 返回后重新加载。`lib/study/knowledge/knowledge_detail_page.dart`：详情星标（加载/保存中禁用，失败回滚/提示，错误可重试）、删除按钮、成功 SnackBar 后返回。`lib/study/questions/question_list_page.dart`、`question_detail_page.dart`：批量删除与详情删除。共享确认弹窗 `lib/study/widgets/study_delete_dialog.dart`（`study-delete-cancel`/`study-delete-confirm`）。
+- 新增测试：`packages/study_core/test/study_key_marker_test.dart`（6）、`study_delete_test.dart`（9）；修改 `study_database_test.dart`、`study_note_links_test.dart` 以适配 v3；Flutter 新增 `test/study/library_manage_test.dart`（2 项 UI 流程）并扩展 `knowledge_list_controller_test.dart`（1 项多条件筛选测试）。
+
+### 12.3 验证与环境
+
+- `study_core`：`dart format` 无变化；`dart analyze` → No issues found!；`dart test -r expanded` → **93 项通过**（原 77 + v3/升级 1 + 重点 6 + 删除 9）。
+- Flutter 学习库：`flutter test --no-pub test/study` → **89 项通过**（原 86 + 控制器 1 + UI 2）。本机运行测试时 native asset 钩子重新编译 PDFium gate 使用默认 `TEMP/TMP` 可能报 cl D8018（响应文件无法创建）；设置 `TEMP/TMP` 到工作区可写临时目录 `.tmp_flutter_tests` 后通过。主智能体运行命令与日志：`.toolchain/logs/27-manage-*.log`。
+- 改动文件 `flutter analyze --no-pub ...` 无 error/warning（仅既有 info 风格提示，返回码 1）；`dart format` 通过。
+- 构建/产物（2026-12-26 v1.6）：Windows 最新 Dart AOT/编译完成，`app.so` 29,115,352 字节 SHA-256 `6a59a765fee98898293b546ba8f2fb8aff54a973629beed1c3c5db772aff33f4`、`saber.exe` 不变 `4db7cb6da6dc1420b10304ce8d7ed67d81db840bab51977fca57d390372c7021`、ZIP 27,680,972 字节 SHA-256 `5f410a0e3b0896f7b364d4a71f7761470f984d71c49a41ea2967a3af8f8429c4`；`flutter build windows` 的最后 MSBuild INSTALL 因本机既有目录 ACL 报 Permission denied（非编译错误），改用同一构建树 `cmake --build build/windows/x64 --config Release --target INSTALL` 退出码 0 完成安装并核对产物。ZIP 用 `jar cfM` 在可写临时目录生成后复制。Android 最终退出码 0（`assembleRelease` 382.9s，`Built ... app-release.apk (159.0MB)`），APK **166,765,269 字节**，SHA-256 `4041adc751c63cd3f829dfd870b38cd7d911f88020e2dae88c01160afba606b2`，v2 签名通过；Gradle/daemon 临时属性恢复上游，忽略的 `GeneratedPluginRegistrant.java` 保持不含开发插件。产物已覆盖 `lastRealease/`、设 Medium 标签并重生成/校验 `SHA256SUMS.txt`。日志：`.toolchain/logs/27-manage-build-windows.log`、`27-manage-build-windows-verbose.log`、`27-manage-windows-install-final.log`、`27-manage-build-android.log`。
+- 未人工验证：真实 Windows/Android GUI 的星标点击/删除确认/底部多选布局/筛选弹窗/软键盘/深色模式；真机触控与原 Saber 手写/PDF/同步回归仍待用户确认。不提供撤销/回收站；附件文件不 GC；题库无难度筛选；重点只存本机。

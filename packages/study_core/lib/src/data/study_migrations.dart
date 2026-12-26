@@ -20,6 +20,10 @@ abstract final class StudyMigrations {
       await _createVersion2(db);
       version = 2;
     }
+    if (version < 3 && to >= 3) {
+      await _createVersion3(db);
+      version = 3;
+    }
     if (version != to) {
       throw StateError(
         'No migration registered from schema version $version to $to.',
@@ -190,6 +194,34 @@ CREATE TABLE study_note_links (
     );
     batch.insert('study_schema_migrations', {
       'version': 2,
+      'applied_at': DateTime.now().toUtc().toIso8601String(),
+    });
+    await batch.commit(noResult: true);
+  }
+
+  /// Adds the local-only "key" marks for knowledge points.
+  ///
+  /// There is intentionally no foreign key to `knowledge_points`: a mark may
+  /// refer to an item that is not present (for example, it was marked before
+  /// an import or the item was removed outside the repository). Deleting a
+  /// knowledge point cleans up its mark explicitly in the repository.
+  ///
+  /// The table is never read or written by the JSON import/export service, so
+  /// key marks stay local and are not part of an exported document.
+  static Future<void> _createVersion3(Database db) async {
+    final batch = db.batch();
+    batch.execute('''
+CREATE TABLE study_key_knowledge_points (
+  knowledge_point_id TEXT PRIMARY KEY,
+  created_at TEXT NOT NULL
+)
+''');
+    batch.execute(
+      'CREATE INDEX idx_study_key_kps_created '
+      'ON study_key_knowledge_points(created_at)',
+    );
+    batch.insert('study_schema_migrations', {
+      'version': 3,
       'applied_at': DateTime.now().toUtc().toIso8601String(),
     });
     await batch.commit(noResult: true);

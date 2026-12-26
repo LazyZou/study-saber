@@ -1,6 +1,6 @@
 # Saber 学习库开发设计文档
 
-> **文档版本**：1.4  
+> **文档版本**：1.6  
 > **日期**：2026-12-25  
 > **状态**：阶段 0–5 工程实现已完成（用户已明确要求继续开发）；自动化与 Windows/Android 打包通过；真机/真实 GUI/真实 AI 接口/阶段 0 人工回归未完成，**各阶段正式验收仍未全部通过**  
 > **适用对象**：后续接手开发的 AI 与开发者  
@@ -13,6 +13,8 @@
 > **v1.4 更新说明（学习库笔记关联，用户明确确认）**：用户要求导入知识库/题库后能与 Saber 笔记关联：可按多个知识点/题目（混合选择）生成一份可编辑笔记，也可在已有笔记中插入学习库引用；经两轮确认，采用**不修改 `.sbn2` 格式**的方案——引用文字/公式图片快照写入普通 Saber 笔记，关联记录保存在学习库独立 SQLite（数据库升级到 **v2**，新增 `study_note_links`），支持知识点/题目与笔记双向查看/跳转、题目生成时可选含原答案与原解析、公式转图片嵌入而其余文字可编辑。下文第一版“不进行笔记关联/不改笔记格式”的历史边界按用户此次明确授权调整；`.sbn2` 格式版本/结构、手写/PDF 引擎与 JSON schema 1.0 仍不改。详见新增第 15 节与 `ARCHITECTURE.md`。
 
 > **v1.5 入口调整（2026-12-25 用户要求）**：学习库从设置页入口提升为首页主导航一级标签“学习库”（与“白板”同级，手机底部/桌面左侧/Linux 顶栏；`/home/study`），点击直接进入；原设置页快捷入口和 `/study` 路由保留。对应 `HomePage.studySubpage`、`HomeRoutes.routes` 与 `test/home_study_tab_test.dart`，不改学习库内部功能。
+
+> **v1.6 学习库管理增强（2026-12-26 用户确认）**：知识库/题库新增本机彻底删除（单条+列表多选批量，事务清理关联，笔记正文不变）；知识库新增难度多选筛选（1–5 级 + 未标记难度）和“重点”本机标记（详情/列表星标 + 只看重点筛选）。数据库升级 **v3**（新增 `study_key_knowledge_points`，仅本机、不写入/导出 JSON）；不改 JSON Schema 1.0 与 `.sbn2`。详见新增第 16 节。
 
 ---
 
@@ -234,8 +236,8 @@ docs/study/
 
 ### 6.1 SQLite 版本与迁移
 
-- `PRAGMA user_version = 2`；每次连接执行 `PRAGMA foreign_keys = ON`。
-- `StudyMigrations.migrate(db, from:, to:)`：依次注册 v1 建表与 v2 增补（`study_note_links`）；未知版本、降级直接抛 `StateError`，不得静默继续。旧 v1 数据库打开时保留原数据并升级到 v2。
+- `PRAGMA user_version = 3`；每次连接执行 `PRAGMA foreign_keys = ON`。
+- `StudyMigrations.migrate(db, from:, to:)`：依次注册 v1 建表、v2 增补（`study_note_links`）与 v3 增补（`study_key_knowledge_points`）；未知版本、降级直接抛 `StateError`，不得静默继续。旧 v1/v2 数据库打开时保留原数据并顺序升级到 v3。
 - `study_schema_migrations` 记录已应用版本与时间。
 - 新版本必须在 `StudyMigrations` 追加迁移步骤并更新数据库版本；不可直接改旧迁移来伪造升级路径。
 
@@ -449,7 +451,7 @@ docs/study/
 - [ ] 按 ID 更新；文件缺失 ID 不删除；重复导入幂等（导出字节、个人数据、链接、AI 记录、已有时间不因无效更新改变）。
 - [ ] 已有题：文件 personal 不覆盖本机 personal；移除旧导入声明只删 imported 行；新题可恢复 personal；声明与 personal 重叠时不丢来源、不重复行、导出可再导入。
 - [ ] 导出 → 清空 → 导入 → 再导出字节一致（知识库/题库/个人链接/AI 记录/附件）；附件按哈希去重，缺/坏附件导出失败而非静默丢图。
-- [ ] DB 版本/迁移与非法迁移目标拒绝；`user_version=2`（含 v1→v2 保留旧数据）。
+- [ ] DB 版本/迁移与非法迁移目标拒绝；`user_version=3`（含 v1/v2→v3 保留旧数据）。
 - [ ] `dart analyze`（`packages/study_core`）无 error/warning；核心自动测试全部通过；结果诚实记录。
 - [ ] 文件大小上限、整数形式小数（`2.0`）与数字开头附件 ID 路径、AI 记录 ID 冲突、分页/筛选/搜索有测试。
 - [ ] 文档/提示词与 Schema 一致：附件限制、ID 规则、必填根数组、选项说明、字段路径、样例语义。
@@ -608,6 +610,50 @@ dart analyze
 
 ---
 
+## 16. 学习库管理增强：删除、难度筛选与重点标记（v1.6，2026-12-26 用户确认）
+
+### 16.1 已确认需求
+
+- 知识库、题库均支持删除：知识点/题目详情页单条删除；知识库/题库列表多选后批量删除；**不直接删除整张试卷**（保留试卷元数据，可能留下 0 题试卷）。
+- 删除为本机彻底删除并清理关联；删除后导出 JSON 不再包含被删条目；重新导入原 JSON 可重新生成条目，但不会恢复已删除的重点标记。笔记正文/公式图片快照不修改。
+- 知识库支持难度多选筛选：1–5 级 + “未标记难度”；多选难度为 OR，未标记匹配 `difficulty == null`，与其他筛选取交集。
+- 知识库支持本机“重点”标记：详情页与列表卡片可切换星标；筛选栏“只看重点”可筛选重点知识点；标记只存本机 DB，不修改/不导出 JSON Schema 1.0。
+
+### 16.2 数据与仓储（study_core）
+
+- 数据库版本 `currentVersion = 3`；v3 迁移新增：
+  ```sql
+  CREATE TABLE study_key_knowledge_points (
+    knowledge_point_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_study_key_kps_created ON study_key_knowledge_points(created_at);
+  ```
+  无外键；v1/v2 旧库顺序升级并保留旧数据。
+- `StudyRepository` 新增：`setKnowledgePointKey(id,isKey,{now})`、`isKnowledgePointKey(id)`、`getKeyKnowledgePointIds()`；`deleteKnowledgePoint(id)`、`deleteKnowledgePoints(ids)`、`deleteQuestion(id)`、`deleteQuestions(ids)`（返回实际删除主记录数；批量事务、重复 ID 去重，空 id 抛 ArgumentError，不存在 ID 计数 0 但显式传入 ID 的遗留关联会被清理）。
+- **删除知识点**（事务）：删除 `question_kp_links`（所有 source/status）；从题目 `knowledge_point_ids_json` 精确移除 ID；从其他知识点 `prerequisite_ids_json`/`related_ids_json` 精确移除 ID（`KP-1` 不误伤 `KP-10`）；删除该 KP 的 `study_note_links`；删除重点标记；删除 `knowledge_points` 行。不改题目答案/AI 历史/附件/笔记文件；不更新未变化行的时间戳。引用 JSON 非法时抛错回滚。
+- **删除题目**（事务）：显式清理 `question_kp_links`、`ai_generations`、该题 `study_note_links`，再删 `questions` 行；保留试卷、其他题目/关联/AI 历史、附件文件。
+- 重点标记独立表不被导入 upsert 触碰；导入/更新同 ID 后保留重点及 `created_at`；删除 KP 清理；导出 JSON 字节不因重点标记变化。重点状态不进入 AI 提示词/生成内容/学习库同步。
+
+### 16.3 Flutter UI / 控制器
+
+- `KnowledgeListController`：新增 `onlyKey`、`selectedDifficulties`、`includeUnmarkedDifficulty`、`difficultyLabel`、`keyError`、`toggleDifficulty`、`setIncludeUnmarkedDifficulty`、`clearDifficultyFilter`、`setOnlyKey`、`toggleKey`；`load()` 同时读取重点 ID（失败时保留知识点列表并暴露 `keyError`，不把未知状态当重点）；`hasActiveFilters`/`clearFilters` 包含难度和重点；`_applyFilters` 组合年级/学科/章节/搜索/难度/重点。重点变更即时更新可见列表并持久化。
+- `KnowledgeListPage`：筛选栏新增“难度：…”多选对话框（1–5 级 + 未标记难度，清除/完成）与“只看重点”`FilterChip`；重点读取失败显示错误条与重试；卡片增加可点击星标（`study-kp-key-toggle-<id>`，不触发打开详情），星标失败/读取错误时不误显示；从详情返回列表时重新加载。
+- `KnowledgeDetailPage`：AppBar 增加星标（`study-kp-detail-key-toggle`，加载/保存中禁用，失败回滚并提示；`study-kp-detail-key-retry` 可重试读取）与删除按钮（`study-kp-detail-delete`）；删除确认后调用仓储、显示“已删除知识点”、返回列表。
+- `QuestionDetailPage`：AppBar 增加删除（`study-question-detail-delete`），确认后删除并返回列表。
+- `QuestionListPage`：保留多选生成笔记，底部新增“删除选中”（`study-question-selection-delete`）；`KnowledgeListPage` 同增 `study-knowledge-selection-delete`；多选底栏文字改为“已选 N 个知识点/道题目”，按钮加宽换行避免窄屏溢出；删除确认通过共享 `showStudyDeleteConfirmDialog`（`study-delete-cancel`/`study-delete-confirm`），取消不删、确认后清空选择并刷新；失败保留选择并提示。
+- 主题：重点星标实心金色/空心（`Icons.star_rounded`/`Icons.star_border_rounded`），卡片星标与详情一致；“只看重点”使用 FilterChip 星标。
+
+### 16.4 验证与边界
+
+- `study_core`：`dart analyze` 无问题；`dart test -r expanded` **93 项通过**（原 77 + 数据库 v3/升级 1 + 重点 6 + 删除 9）。
+- Flutter：`flutter test --no-pub test/study` **89 项通过**（原 86 + 控制器筛选测试 1 + `library_manage_test.dart` 2 项 UI 删除/筛选/星标流程）；新增删除/筛选/星标测试覆盖取消/确认、单条/批量、组合筛选、仅重点、清除、重新加载后重点保留、试卷保留等。改动文件 `flutter analyze` 无 error/warning（仅既有 info 风格提示）；`dart format` 通过。
+- 本机构建/测试环境备注：native asset 钩子重新用 MSVC 编译 PDFium gate 时，如果 `TEMP/TMP` 为默认不可写用户临时目录会报 cl D8018；将 `TEMP/TMP` 指向工作区可写临时目录（`.tmp_flutter_tests`）后测试通过。Android 构建仍需既有本地 Gradle/MICROSOFT JDK 临时覆盖及不含开发插件的 GeneratedPluginRegistrant，构建后恢复属性/生成物不提交。
+- 构建结果（2026-12-26）：Windows 编译/AOT 完成，`app.so` 29,115,352 字节（SHA-256 `6a59a765…33f4`），但 `flutter build windows` 的 MSBuild INSTALL 因本机工作区目录 ACL `Permission denied`（非源码错误）失败；手动 `cmake --build build/windows/x64 --config Release --target INSTALL` 退出码 0 并核对产物（ZIP 27,680,972 字节 `5f410a…29c4`）。Android 构建退出码 0（`assembleRelease` 382.9s），APK **166,765,269 字节** SHA-256 `4041adc7…06b2`，v2 签名通过；Gradle/daemon 属性已恢复上游值。`lastRealease/SHA256SUMS.txt` 已更新并通过 `sha256sum -c`。
+- 限制：不提供软删除/回收站/撤销；批量删除后不可恢复（只可从外部 JSON 重新导入）；不删除附件文件（无 GC）；题目删除后保留 0 题试卷；题库不新增难度筛选；不支持批量标记/取消重点；重点仅本机、不参与 JSON 导出/换设备迁移；真实 GUI/真机点击、布局视觉与异常持久化体验仍待用户人工验收。
+
+---
+
 ## 14. 变更记录
 
 | 版本 | 日期 | 说明 |
@@ -618,5 +664,6 @@ dart analyze
 | 1.3 | 2026-12-25 | 依据用户 Windows 导入 PDF 后保存无反应/无返回及启动“帮助改善程序”弹窗的实测反馈，记录 Low Mandatory Label 根因与 Windows Release 递归设 Medium 标签的部署修复、release 关闭自动 Sentry 弹窗并默认拒绝上报、26 项原 home/editor 测试与 2 项新增策略测试；未修改原编辑器/PDF/笔记格式，仍待用户 GUI 复测 |
 | 1.4 | 2026-12-25 | 用户两轮确认新增通用“学习库笔记关联”：不改 `.sbn2` 格式，新增混合选择生成/已有笔记插入引用、公式图片 + 可编辑富文本、`study_note_links`（SQLite v2）、双向查看/跳转与 FileManager 联动；记录 77 项 core + 86 项学习库测试与未人工验证项 |
 | 1.5 | 2026-12-25 | 按用户要求将学习库提升为首页主导航一级标签（与白板同级，`/home/study`），设置页快捷入口保留；新增导航/路由测试 |
+| 1.6 | 2026-12-26 | 用户确认新增删除知识点/题目（单条+批量、本机彻底删除清理关联）、知识库难度多选筛选（含未标记）与重点标记（详情/列表星标+只看重点、仅本机）、DB v3；记录 core 93/学习库 89 项测试及边界 |
 
 后续对本文件的任何修改，必须说明依据（用户确认/新阶段授权/实测发现），并同步更新相关 Schema、说明、样例、测试和 `ARCHITECTURE.md`；不得仅改文字以放行尚未满足的实现。
