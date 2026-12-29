@@ -7,13 +7,14 @@ import 'package:saber/study/ai/study_ai_service.dart';
 import 'package:saber/study/ai/study_ai_settings_page.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
-import 'package:saber/study/import/study_import_wizard_page.dart';
+import 'package:saber/study/import/study_import_menu.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
 import 'package:saber/study/knowledge/knowledge_list_page.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
 import 'package:saber/study/notes/study_note_picker_controller.dart';
 import 'package:saber/study/notes/study_note_picker_page.dart';
 import 'package:saber/study/questions/question_list_page.dart';
+import 'package:saber/study/widgets/study_snack.dart';
 import 'package:study_core/study_core.dart'
     show StudyDocumentType, StudyImportResult;
 
@@ -242,111 +243,60 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
       final message = failed == 0
           ? '已生成学习笔记（${generated.itemCount} 项，${generated.pageCount} 页），正在打开编辑…'
           : '已生成学习笔记，但有 $failed 个公式渲染失败，已保留可编辑的 LaTeX 源码。';
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(message)));
+      showStudySnack(context, message);
       await context.push(RoutePaths.editFilePath(generated.notePath));
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('生成学习笔记失败：$error')));
+      showStudySnack(context, '生成学习笔记失败：$error');
     }
   }
 
   Future<void> _showImportOptions(StudyDocumentType type) async {
     if (_busy) return;
-    final isKnowledgeBase = type == StudyDocumentType.knowledgeBase;
-    final choice = await showModalBottomSheet<_HomeImportChoice>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              key: const ValueKey('study-home-import-json-option'),
-              leading: const Icon(Icons.description_outlined),
-              title: Text(isKnowledgeBase ? '导入知识库 JSON' : '导入题库 JSON'),
-              subtitle: Text(
-                isKnowledgeBase
-                    ? '选择已经整理好的知识库 JSON 文件'
-                    : '选择已经整理好的题库 JSON 文件',
-              ),
-              onTap: () =>
-                  Navigator.of(sheetContext).pop(_HomeImportChoice.json),
-            ),
-            ListTile(
-              key: const ValueKey('study-home-import-ai-option'),
-              leading: const Icon(Icons.auto_awesome_outlined),
-              title: const Text('从 PDF / 文档 / 图片 AI 整理'),
-              subtitle: Text(
-                isKnowledgeBase
-                    ? '上传教材、讲义或笔记，由 AI 整理成知识点后预览导入'
-                    : '上传试卷或资料，由 AI 识别成题目后预览导入',
-              ),
-              onTap: () => Navigator.of(sheetContext).pop(_HomeImportChoice.ai),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
+    final choice = await showStudyImportMenu(context, type: type);
     if (!mounted || choice == null) return;
     switch (choice) {
-      case _HomeImportChoice.json:
+      case StudyImportMenuChoice.json:
         await _importStudyJson();
-      case _HomeImportChoice.ai:
+      case StudyImportMenuChoice.ai:
         await _importStudyWithAi(type);
     }
   }
 
-  Future<void> _importStudyJson() async {
-    if (_busy) return;
+  Future<StudyImportResult?> _runImport(
+    Future<StudyImportResult?> Function() action,
+  ) async {
+    if (_busy) return null;
     setState(() => _importing = true);
     try {
-      final result = await startStudyImport(
-        context,
-        dataLayer: widget.dataLayer,
-        files: widget.files,
-      );
-      if (!mounted || result == null) return;
+      final result = await action();
+      if (!mounted || result == null) return null;
       await _refreshCounts();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(importResultMessage(result))));
+      if (!mounted) return result;
+      showStudySnack(context, importResultMessage(result));
+      return result;
     } finally {
       if (mounted) setState(() => _importing = false);
     }
   }
 
-  Future<void> _importStudyWithAi(StudyDocumentType type) async {
-    if (_busy) return;
-    setState(() => _importing = true);
-    try {
-      final result = await Navigator.of(context).push<StudyImportResult>(
-        MaterialPageRoute<StudyImportResult>(
-          builder: (_) => StudyImportWizardPage(
-            dataLayer: widget.dataLayer,
-            files: widget.files,
-            ai: widget.ai,
-            target: type == StudyDocumentType.knowledgeBase
-                ? StudyImportAiTarget.knowledgeBase
-                : StudyImportAiTarget.questionBank,
-          ),
-        ),
-      );
-      if (!mounted || result == null) return;
-      await _refreshCounts();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(importResultMessage(result))));
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
-  }
+  Future<void> _importStudyJson() => _runImport(
+    () => startStudyImport(
+      context,
+      dataLayer: widget.dataLayer,
+      files: widget.files,
+    ),
+  );
+
+  Future<void> _importStudyWithAi(StudyDocumentType type) => _runImport(
+    () => runStudyImportWithAi(
+      context,
+      dataLayer: widget.dataLayer,
+      files: widget.files,
+      ai: widget.ai,
+      type: type,
+    ),
+  );
 
   Future<void> _export(StudyDocumentType type) async {
     if (_busy) return;
@@ -731,4 +681,3 @@ class _HomeLoadError extends StatelessWidget {
   }
 }
 
-enum _HomeImportChoice { json, ai }

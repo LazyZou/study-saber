@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,14 +6,19 @@ import 'package:saber/data/routes.dart';
 import 'package:saber/study/ai/study_ai_service.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
-import 'package:saber/study/import/study_import_wizard_page.dart';
+import 'package:saber/study/import/study_import_menu.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
+import 'package:saber/study/knowledge/knowledge_chapter_sheet.dart';
 import 'package:saber/study/knowledge/knowledge_chapter_tree.dart';
 import 'package:saber/study/knowledge/knowledge_detail_page.dart';
 import 'package:saber/study/knowledge/knowledge_list_controller.dart';
+import 'package:saber/study/knowledge/knowledge_tile.dart';
 import 'package:saber/study/notes/study_note_generate_dialog.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
 import 'package:saber/study/widgets/study_delete_dialog.dart';
+import 'package:saber/study/widgets/study_filter_dropdown.dart';
+import 'package:saber/study/widgets/study_list_states.dart';
+import 'package:saber/study/widgets/study_snack.dart';
 import 'package:study_core/study_core.dart';
 
 /// Knowledge-base browser: search, grade/subject filters, chapter tree and
@@ -85,85 +89,53 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
 
   Future<void> _showImportOptions() async {
     if (_importing) return;
-    final choice = await showModalBottomSheet<_ImportChoice>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              key: const ValueKey('study-knowledge-import-json-option'),
-              leading: const Icon(Icons.description_outlined),
-              title: const Text('导入知识库 JSON'),
-              subtitle: const Text('选择已经整理好的知识库 JSON 文件'),
-              onTap: () => Navigator.of(sheetContext).pop(_ImportChoice.json),
-            ),
-            ListTile(
-              key: const ValueKey('study-knowledge-import-ai-option'),
-              leading: const Icon(Icons.auto_awesome_outlined),
-              title: const Text('从 PDF / 文档 / 图片 AI 整理'),
-              subtitle: const Text('上传教材、讲义或笔记，由 AI 整理成知识点后预览导入'),
-              onTap: () => Navigator.of(sheetContext).pop(_ImportChoice.ai),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
+    final choice = await showStudyImportMenu(
+      context,
+      type: StudyDocumentType.knowledgeBase,
     );
     if (!mounted || choice == null) return;
     switch (choice) {
-      case _ImportChoice.json:
+      case StudyImportMenuChoice.json:
         await _import();
-      case _ImportChoice.ai:
+      case StudyImportMenuChoice.ai:
         await _importWithAi();
     }
   }
 
-  Future<void> _import() async {
-    if (_importing) return;
+  Future<StudyImportResult?> _runImport(
+    Future<StudyImportResult?> Function() action,
+  ) async {
+    if (_importing) return null;
     setState(() => _importing = true);
     try {
-      final result = await startStudyImport(
-        context,
-        dataLayer: widget.dataLayer,
-        files: widget.files,
-      );
-      if (!mounted || result == null) return;
+      final result = await action();
+      if (!mounted || result == null) return null;
       await _controller.load();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(importResultMessage(result))));
+      if (!mounted) return result;
+      showStudySnack(context, importResultMessage(result));
+      return result;
     } finally {
       if (mounted) setState(() => _importing = false);
     }
   }
 
-  Future<void> _importWithAi() async {
-    if (_importing) return;
-    setState(() => _importing = true);
-    try {
-      final result = await Navigator.of(context).push<StudyImportResult>(
-        MaterialPageRoute<StudyImportResult>(
-          builder: (_) => StudyImportWizardPage(
-            dataLayer: widget.dataLayer,
-            files: widget.files,
-            ai: widget.ai,
-            target: StudyImportAiTarget.knowledgeBase,
-          ),
-        ),
-      );
-      if (!mounted || result == null) return;
-      await _controller.load();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(importResultMessage(result))));
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
-  }
+  Future<void> _import() => _runImport(
+    () => startStudyImport(
+      context,
+      dataLayer: widget.dataLayer,
+      files: widget.files,
+    ),
+  );
+
+  Future<void> _importWithAi() => _runImport(
+    () => runStudyImportWithAi(
+      context,
+      dataLayer: widget.dataLayer,
+      files: widget.files,
+      ai: widget.ai,
+      type: StudyDocumentType.knowledgeBase,
+    ),
+  );
 
   Future<void> _export() async {
     if (_exporting) return;
@@ -194,14 +166,10 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
     try {
       final marked = await _controller.toggleKey(point.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(marked ? '已标记为重点' : '已取消重点标记')));
+      showStudySnack(context, marked ? '已标记为重点' : '已取消重点标记');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('更新重点标记失败：$error')));
+      showStudySnack(context, '更新重点标记失败：$error');
     }
   }
 
@@ -224,15 +192,11 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
       _exitSelectionMode();
       await _controller.load();
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('已删除 $deleted 个知识点')));
+      showStudySnack(context, '已删除 $deleted 个知识点');
     } catch (error) {
       if (!mounted) return;
       setState(() => _deleting = false);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('删除知识点失败：$error')));
+      showStudySnack(context, '删除知识点失败：$error');
     }
   }
 
@@ -346,82 +310,21 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
       if (!mounted) return;
       _exitSelectionMode();
       final failed = generated.failedFormulas.length;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text(
-              failed == 0
-                  ? '已生成学习笔记（${generated.itemCount} 项，${generated.pageCount} 页），正在打开编辑…'
-                  : '已生成学习笔记，但有 $failed 个公式渲染失败，已保留 LaTeX 源码。',
-            ),
-          ),
-        );
+      showStudySnack(
+        context,
+        failed == 0
+            ? '已生成学习笔记（${generated.itemCount} 项，${generated.pageCount} 页），正在打开编辑…'
+            : '已生成学习笔记，但有 $failed 个公式渲染失败，已保留 LaTeX 源码。',
+      );
       await context.push(RoutePaths.editFilePath(generated.notePath));
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('生成学习笔记失败：$error')));
+      showStudySnack(context, '生成学习笔记失败：$error');
     }
   }
 
-  Future<void> _showChapterSheet() async {
-    final sheetHeight = math.min(
-      MediaQuery.sizeOf(context).height * 0.72,
-      560.0,
-    );
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: SizedBox(
-            height: sheetHeight,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 8, 6),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '按章节浏览',
-                          style: Theme.of(sheetContext).textTheme.titleLarge,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '关闭',
-                        onPressed: () => Navigator.of(sheetContext).pop(),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                Expanded(
-                  child: AnimatedBuilder(
-                    animation: _controller,
-                    builder: (context, _) => KnowledgeChapterTree(
-                      chapters: _controller.chapters,
-                      totalCount: _controller.baseCount,
-                      uncategorizedCount: _controller.uncategorizedCount,
-                      selectedPath: _controller.selectedChapterPath,
-                      onSelected: (path) {
-                        _controller.setChapterPath(path);
-                        Navigator.of(sheetContext).pop();
-                      },
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
+  Future<void> _showChapterSheet() =>
+      showKnowledgeChapterSheet(context, controller: _controller);
 
   @override
   Widget build(BuildContext context) {
@@ -571,8 +474,10 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
       return const Center(child: CircularProgressIndicator());
     }
     if (controller.error != null && controller.allPoints.isEmpty) {
-      return _LoadErrorState(
+      return StudyLoadErrorState(
         error: controller.error!,
+        title: '知识库暂时无法打开',
+        retryButtonKey: const ValueKey('study-retry-load'),
         onRetry: () => unawaited(controller.load()),
       );
     }
@@ -683,23 +588,25 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
           children: [
             SizedBox(
               width: 152,
-              child: _FilterDropdown(
+              child: StudyFilterDropdown<String>(
                 key: const ValueKey('study-grade-filter'),
                 label: '年级',
                 allLabel: '全部年级',
                 value: controller.grade,
-                options: controller.grades,
+                options: [for (final grade in controller.grades) (grade, grade)],
                 onChanged: controller.setGrade,
               ),
             ),
             SizedBox(
               width: 152,
-              child: _FilterDropdown(
+              child: StudyFilterDropdown<String>(
                 key: const ValueKey('study-subject-filter'),
                 label: '学科',
                 allLabel: '全部学科',
                 value: controller.subject,
-                options: controller.subjects,
+                options: [
+                  for (final subject in controller.subjects) (subject, subject),
+                ],
                 onChanged: controller.setSubject,
               ),
             ),
@@ -813,9 +720,17 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
   Widget _buildList(BuildContext context) {
     final points = _controller.visiblePoints;
     if (points.isEmpty) {
-      return _EmptyState(
-        hasAnyPoints: _controller.allPoints.isNotEmpty,
+      return StudyEmptyState(
+        hasAnyItems: _controller.allPoints.isNotEmpty,
         hasActiveFilters: _controller.hasActiveFilters,
+        emptyIcon: Icons.auto_stories_outlined,
+        emptyTitle: '还没有知识点',
+        filteredEmptyTitle: '没有匹配的知识点',
+        emptyDescription:
+            '导入知识库 JSON，或上传 PDF、Word 文档、图片让 AI 整理成知识点，即可在本机浏览、筛选和检索。',
+        importButtonKey: const ValueKey('study-empty-import'),
+        importButtonLabel: '导入知识库',
+        clearButtonKey: const ValueKey('study-empty-clear'),
         onImport: _showImportOptions,
         onClearFilters: _clearFilters,
       );
@@ -826,7 +741,7 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
       itemCount: points.length,
       itemBuilder: (context, index) {
         final point = points[index];
-        return _KnowledgeTile(
+        return KnowledgeTile(
           key: ValueKey('study-kp-${point.id}'),
           point: point,
           isKey: _controller.isKey(point.id),
@@ -842,356 +757,3 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
     );
   }
 }
-
-class _FilterDropdown extends StatelessWidget {
-  const _FilterDropdown({
-    super.key,
-    required this.label,
-    required this.allLabel,
-    required this.value,
-    required this.options,
-    required this.onChanged,
-  });
-
-  static const String _allValue = '__all__';
-
-  final String label;
-  final String allLabel;
-  final String? value;
-  final List<String> options;
-  final ValueChanged<String?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return InputDecorator(
-      decoration: InputDecoration(
-        labelText: label,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        isDense: true,
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: value ?? _allValue,
-          isExpanded: true,
-          isDense: true,
-          items: [
-            DropdownMenuItem(value: _allValue, child: Text(allLabel)),
-            for (final option in options)
-              DropdownMenuItem(value: option, child: Text(option)),
-          ],
-          onChanged: (selected) {
-            onChanged(selected == _allValue ? null : selected);
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _KnowledgeTile extends StatelessWidget {
-  const _KnowledgeTile({
-    super.key,
-    required this.point,
-    required this.onTap,
-    this.selected,
-    this.isKey = false,
-    this.onToggleKey,
-  });
-
-  final KnowledgePoint point;
-  final VoidCallback onTap;
-  final bool? selected;
-  final bool isKey;
-  final VoidCallback? onToggleKey;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (selected != null)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: SizedBox(
-                        width: 24,
-                        height: 24,
-                        child: Checkbox(
-                          value: selected,
-                          onChanged: (_) => onTap(),
-                        ),
-                      ),
-                    ),
-                  Expanded(
-                    child: Text(
-                      point.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        height: 1.3,
-                      ),
-                    ),
-                  ),
-                  if (onToggleKey != null)
-                    IconButton(
-                      key: ValueKey('study-kp-key-toggle-${point.id}'),
-                      tooltip: isKey ? '取消重点' : '标记为重点',
-                      onPressed: onToggleKey,
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 36,
-                        minHeight: 36,
-                      ),
-                      padding: EdgeInsets.zero,
-                      icon: Icon(
-                        isKey ? Icons.star_rounded : Icons.star_border_rounded,
-                        color: isKey
-                            ? Colors.amber.shade700
-                            : colors.onSurfaceVariant,
-                      ),
-                    ),
-                  if (point.difficulty != null) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.primaryContainer.withValues(alpha: 0.65),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        '难度 ${point.difficulty}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: colors.onPrimaryContainer,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 5,
-                children: [
-                  _TileTag(label: point.grade),
-                  _TileTag(label: point.subject),
-                  if (point.textbookVersion != null)
-                    _TileTag(label: point.textbookVersion!),
-                  if (point.volume != null) _TileTag(label: point.volume!),
-                ],
-              ),
-              const SizedBox(height: 9),
-              Row(
-                children: [
-                  Icon(
-                    Icons.account_tree_outlined,
-                    size: 15,
-                    color: colors.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 5),
-                  Expanded(
-                    child: Text(
-                      point.chapterPath.isEmpty
-                          ? '未分章节'
-                          : point.chapterPath.join(' / '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (point.summary != null &&
-                  point.summary!.trim().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  point.summary!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                    height: 1.5,
-                  ),
-                ),
-              ],
-              if (point.keywords.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  point.keywords.map((keyword) => '#$keyword').join('  '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.primary,
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TileTag extends StatelessWidget {
-  const _TileTag({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.7),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        label,
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-}
-
-class _EmptyState extends StatelessWidget {
-  const _EmptyState({
-    required this.hasAnyPoints,
-    required this.hasActiveFilters,
-    required this.onImport,
-    required this.onClearFilters,
-  });
-
-  final bool hasAnyPoints;
-  final bool hasActiveFilters;
-  final VoidCallback onImport;
-  final VoidCallback onClearFilters;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final filteredEmpty = hasAnyPoints && hasActiveFilters;
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                filteredEmpty
-                    ? Icons.search_off_rounded
-                    : Icons.auto_stories_outlined,
-                size: 56,
-                color: theme.colorScheme.outline,
-              ),
-              const SizedBox(height: 14),
-              Text(
-                filteredEmpty ? '没有匹配的知识点' : '还没有知识点',
-                style: theme.textTheme.titleLarge,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                filteredEmpty
-                    ? '试试更换关键词，或清除当前筛选条件。'
-                    : '导入知识库 JSON，或上传 PDF、Word 文档、图片让 AI 整理成知识点，即可在本机浏览、筛选和检索。',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  height: 1.55,
-                ),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 18),
-              if (filteredEmpty)
-                OutlinedButton.icon(
-                  key: const ValueKey('study-empty-clear'),
-                  onPressed: onClearFilters,
-                  icon: const Icon(Icons.filter_alt_off_outlined),
-                  label: const Text('清除筛选'),
-                )
-              else
-                FilledButton.icon(
-                  key: const ValueKey('study-empty-import'),
-                  onPressed: onImport,
-                  icon: const Icon(Icons.file_upload_outlined),
-                  label: const Text('导入知识库'),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LoadErrorState extends StatelessWidget {
-  const _LoadErrorState({required this.error, required this.onRetry});
-
-  final Object error;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.error_outline_rounded,
-              size: 52,
-              color: theme.colorScheme.error,
-            ),
-            const SizedBox(height: 12),
-            Text('知识库暂时无法打开', style: theme.textTheme.titleLarge),
-            const SizedBox(height: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Text(
-                '$error',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-            OutlinedButton.icon(
-              key: const ValueKey('study-retry-load'),
-              onPressed: onRetry,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('重试'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-enum _ImportChoice { json, ai }

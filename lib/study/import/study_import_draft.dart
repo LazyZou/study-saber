@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:saber/study/import/study_import_merge_utils.dart';
 import 'package:study_core/study_core.dart';
 
 /// A normalized rectangle in page coordinates; each edge is between 0 and 1,
@@ -107,9 +108,9 @@ class StudyImportDraftQuestion {
   String get fingerprint {
     final parts = <String>[
       type.wireName,
-      _compactWhitespace(effectiveStem),
+      compactStudyImportWhitespace(effectiveStem),
       for (final option in options)
-        '${option.label.toUpperCase()}:${_compactWhitespace(option.text)}',
+        '${option.label.toUpperCase()}:${compactStudyImportWhitespace(option.text)}',
     ];
     return sha1.convert(utf8.encode(parts.join('|'))).toString();
   }
@@ -194,5 +195,3 @@ class StudyImportDraftQuestion {
     );
   }
 }
-
-String _compactWhitespace(String value) => value.replaceAll(RegExp(r'\s+'), '');

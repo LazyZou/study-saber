@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/study/data/study_data_layer.dart';
+import 'package:saber/study/knowledge/knowledge_import_point_editors.dart';
+import 'package:saber/study/widgets/study_issue_widgets.dart';
 import 'package:study_core/study_core.dart';
 
 /// Preview-before-write page for a knowledge-base JSON import.
@@ -31,7 +33,7 @@ class _KnowledgeImportPreviewPageState
   List<StudyIssue> _runtimeErrors = const [];
   String? _runtimeFailure;
   String? _editError;
-  final List<_PointEditController> _pointEditors = [];
+  final List<KnowledgeImportPointEditController> _pointEditors = [];
 
   @override
   void initState() {
@@ -39,7 +41,7 @@ class _KnowledgeImportPreviewPageState
     final document = widget.plan.document;
     if (widget.plan.preview.valid && document is KnowledgeBaseDocument) {
       for (final point in document.knowledgePoints) {
-        _pointEditors.add(_PointEditController(point));
+        _pointEditors.add(KnowledgeImportPointEditController(point));
       }
     }
   }
@@ -67,8 +69,15 @@ class _KnowledgeImportPreviewPageState
     final document = widget.plan.document;
     KnowledgeBaseDocument? edited;
     if (document is KnowledgeBaseDocument && _pointEditors.isNotEmpty) {
-      edited = _buildEditedDocument(document);
-      if (edited == null) return;
+      final outcome = KnowledgeImportEdits.build(
+        document: document,
+        editors: _pointEditors,
+      );
+      edited = outcome.document;
+      if (edited == null) {
+        setState(() => _editError = outcome.error);
+        return;
+      }
     }
     setState(() {
       _working = true;
@@ -110,54 +119,6 @@ class _KnowledgeImportPreviewPageState
         _runtimeFailure = error.toString();
       });
     }
-  }
-
-  /// Applies the inline title/grade/subject edits to the parsed document.
-  /// Returns null and shows an inline error when a required field is blank.
-  KnowledgeBaseDocument? _buildEditedDocument(KnowledgeBaseDocument document) {
-    final points = <KnowledgePoint>[];
-    for (var i = 0; i < document.knowledgePoints.length; i++) {
-      final point = document.knowledgePoints[i];
-      final editor = _pointEditors[i];
-      final title = editor.title.text.trim();
-      final grade = editor.grade.text.trim();
-      final subject = editor.subject.text.trim();
-      if (title.isEmpty || grade.isEmpty || subject.isEmpty) {
-        setState(
-          () => _editError = '第 ${i + 1} 个知识点的标题、年级和学科都不能为空。',
-        );
-        return null;
-      }
-      if (title == point.title &&
-          grade == point.grade &&
-          subject == point.subject) {
-        points.add(point);
-        continue;
-      }
-      points.add(
-        KnowledgePoint(
-          id: point.id,
-          grade: grade,
-          subject: subject,
-          textbookVersion: point.textbookVersion,
-          volume: point.volume,
-          chapterPath: point.chapterPath,
-          title: title,
-          summary: point.summary,
-          content: point.content,
-          keywords: point.keywords,
-          difficulty: point.difficulty,
-          prerequisiteIds: point.prerequisiteIds,
-          relatedIds: point.relatedIds,
-          assetIds: point.assetIds,
-          source: point.source,
-        ),
-      );
-    }
-    return KnowledgeBaseDocument(
-      knowledgePoints: points,
-      assets: document.assets,
-    );
   }
 
   void _clearEditError() {
@@ -203,7 +164,7 @@ class _KnowledgeImportPreviewPageState
                         _buildPointEditors(theme),
                       ],
                       if (!_preview.valid)
-                        _NoticeCard(
+                        StudyNoticeCard(
                           icon: Icons.error_outline,
                           color: colors.errorContainer,
                           foreground: colors.onErrorContainer,
@@ -212,7 +173,7 @@ class _KnowledgeImportPreviewPageState
                         ),
                       if (_errors.isNotEmpty) ...[
                         const SizedBox(height: 18),
-                        _IssueSection(
+                        StudyIssueSection(
                           title: '错误（${_errors.length}）',
                           icon: Icons.error_outline,
                           color: colors.error,
@@ -221,7 +182,7 @@ class _KnowledgeImportPreviewPageState
                       ],
                       if (_preview.warnings.isNotEmpty) ...[
                         const SizedBox(height: 18),
-                        _IssueSection(
+                        StudyIssueSection(
                           title: '警告（${_preview.warnings.length}）',
                           icon: Icons.warning_amber_rounded,
                           color: colors.tertiary,
@@ -230,7 +191,7 @@ class _KnowledgeImportPreviewPageState
                       ],
                       if (_runtimeFailure != null) ...[
                         const SizedBox(height: 14),
-                        _NoticeCard(
+                        StudyNoticeCard(
                           icon: Icons.error_outline,
                           color: colors.errorContainer,
                           foreground: colors.onErrorContainer,
@@ -377,7 +338,7 @@ class _KnowledgeImportPreviewPageState
               runSpacing: 10,
               children: [
                 for (final row in rows)
-                  _CountTile(label: row.$1, value: row.$2),
+                  StudyCountTile(label: row.$1, value: row.$2),
               ],
             ),
           ],
@@ -427,7 +388,7 @@ class _KnowledgeImportPreviewPageState
             ],
             const SizedBox(height: 6),
             for (var i = 0; i < _pointEditors.length; i++)
-              _PointEditorCard(
+              KnowledgePointEditorCard(
                 index: i,
                 point: document.knowledgePoints[i],
                 controller: _pointEditors[i],
@@ -475,283 +436,6 @@ class _KnowledgeImportPreviewPageState
           ),
         ),
       ),
-    );
-  }
-}
-
-class _PointEditController {
-  _PointEditController(KnowledgePoint point)
-    : title = TextEditingController(text: point.title),
-      grade = TextEditingController(text: point.grade),
-      subject = TextEditingController(text: point.subject);
-
-  final TextEditingController title;
-  final TextEditingController grade;
-  final TextEditingController subject;
-
-  void dispose() {
-    title.dispose();
-    grade.dispose();
-    subject.dispose();
-  }
-}
-
-class _PointEditorCard extends StatelessWidget {
-  const _PointEditorCard({
-    required this.index,
-    required this.point,
-    required this.controller,
-    required this.onChanged,
-  });
-
-  final int index;
-  final KnowledgePoint point;
-  final _PointEditController controller;
-  final VoidCallback onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final chapter = point.chapterPath.join(' / ');
-    return Container(
-      key: ValueKey('study-import-edit-card-$index'),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            chapter.isEmpty
-                ? '知识点 ${index + 1}'
-                : '知识点 ${index + 1} · $chapter',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            key: ValueKey('study-import-edit-title-$index'),
-            controller: controller.title,
-            onChanged: (_) => onChanged(),
-            textInputAction: TextInputAction.next,
-            decoration: const InputDecoration(
-              labelText: '标题',
-              isDense: true,
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  key: ValueKey('study-import-edit-grade-$index'),
-                  controller: controller.grade,
-                  onChanged: (_) => onChanged(),
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: '年级',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: TextField(
-                  key: ValueKey('study-import-edit-subject-$index'),
-                  controller: controller.subject,
-                  onChanged: (_) => onChanged(),
-                  textInputAction: TextInputAction.done,
-                  decoration: const InputDecoration(
-                    labelText: '学科',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CountTile extends StatelessWidget {
-  const _CountTile({required this.label, required this.value});
-
-  final String label;
-  final int value;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      constraints: const BoxConstraints(minWidth: 112),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.55,
-        ),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '$value',
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: theme.colorScheme.onSurface,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _NoticeCard extends StatelessWidget {
-  const _NoticeCard({
-    required this.icon,
-    required this.color,
-    required this.foreground,
-    required this.title,
-    required this.message,
-  });
-
-  final IconData icon;
-  final Color color;
-  final Color foreground;
-  final String title;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: 14),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: foreground),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      color: foreground,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    message,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: foreground,
-                      height: 1.45,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _IssueSection extends StatelessWidget {
-  const _IssueSection({
-    required this.title,
-    required this.icon,
-    required this.color,
-    required this.issues,
-  });
-
-  final String title;
-  final IconData icon;
-  final Color color;
-  final List<StudyIssue> issues;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: 8),
-            Text(
-              title,
-              style: theme.textTheme.titleMedium?.copyWith(color: color),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        for (final issue in issues)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: color.withValues(alpha: 0.28)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SelectableText(
-                    issue.path,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontFamily: 'monospace',
-                      fontWeight: FontWeight.w700,
-                      color: color,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(issue.message, style: theme.textTheme.bodyMedium),
-                  const SizedBox(height: 3),
-                  Text(
-                    issue.code,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-      ],
     );
   }
 }

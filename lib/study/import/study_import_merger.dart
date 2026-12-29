@@ -1,5 +1,6 @@
 import 'package:saber/study/import/study_import_draft.dart';
-import 'package:study_core/study_core.dart';
+import 'package:saber/study/import/study_import_merge_utils.dart';
+import 'package:saber/study/import/study_import_pipeline.dart';
 
 /// Normalizes a question number printed in the source: converts full-width
 /// digits and strips common wrappers such as `第…题`, brackets and trailing
@@ -58,12 +59,11 @@ class StudyImportMergeSummary {
 ///   truncated question from the previous chunk) is appended to that question;
 /// * repeated questions are de-duplicated by content fingerprint, while still
 ///   filling in missing answer / explanation fields from later copies.
-class StudyImportDraftMerger {
+class StudyImportDraftMerger
+    implements StudyImportDraftMergerApi<StudyImportDraftQuestion> {
   final List<StudyImportDraftQuestion> _drafts = [];
   final Map<String, int> _indexByNumber = {};
-  var _mergedCount = 0;
-  var _duplicateCount = 0;
-  var _enrichedCount = 0;
+  final _counts = StudyImportMergeCounts();
 
   List<StudyImportDraftQuestion> get drafts => List.unmodifiable(_drafts);
 
@@ -80,7 +80,7 @@ class StudyImportDraftMerger {
       );
       if (key == null || lastKey == null || key == lastKey) {
         _drafts[lastIndex] = _merge(last, draft);
-        _mergedCount++;
+        _counts.mergedCount++;
         if (key != null) _indexByNumber.putIfAbsent(key, () => lastIndex);
         return;
       }
@@ -92,7 +92,7 @@ class StudyImportDraftMerger {
         final existing = _drafts[existingIndex];
         if (existing.truncated || draft.continuesPrevious) {
           _drafts[existingIndex] = _merge(existing, draft);
-          _mergedCount++;
+          _counts.mergedCount++;
           return;
         }
       }
@@ -104,9 +104,9 @@ class StudyImportDraftMerger {
       final enriched = _enrich(_drafts[i], draft);
       if (enriched != null) {
         _drafts[i] = enriched;
-        _enrichedCount++;
+        _counts.enrichedCount++;
       }
-      _duplicateCount++;
+      _counts.duplicateCount++;
       return;
     }
 
@@ -115,13 +115,26 @@ class StudyImportDraftMerger {
   }
 
   StudyImportMergeSummary finish() {
-    final truncated = _drafts.where((draft) => draft.truncated).length;
     return StudyImportMergeSummary(
       drafts: List.unmodifiable(_drafts),
-      mergedCount: _mergedCount,
-      duplicateCount: _duplicateCount,
-      enrichedCount: _enrichedCount,
-      truncatedCount: truncated,
+      mergedCount: _counts.mergedCount,
+      duplicateCount: _counts.duplicateCount,
+      enrichedCount: _counts.enrichedCount,
+      truncatedCount: _counts.truncatedCount(
+        _drafts.map((draft) => draft.truncated),
+      ),
+    );
+  }
+
+  @override
+  StudyImportMergeStats<StudyImportDraftQuestion> finishStats() {
+    final summary = finish();
+    return StudyImportMergeStats(
+      drafts: summary.drafts,
+      mergedCount: summary.mergedCount,
+      duplicateCount: summary.duplicateCount,
+      enrichedCount: summary.enrichedCount,
+      truncatedCount: summary.truncatedCount,
     );
   }
 
@@ -135,20 +148,19 @@ class StudyImportDraftMerger {
     StudyImportDraftQuestion first,
     StudyImportDraftQuestion second,
   ) {
-    final options = _combineOptions(first.options, second.options);
-    final images = <StudyImportDraftImage>[];
-    final seen = <String>{};
-    for (final image in [...first.images, ...second.images]) {
-      final key =
-          '${image.chunkIndex}:${image.bbox.left.toStringAsFixed(3)}:'
-          '${image.bbox.top.toStringAsFixed(3)}:'
-          '${image.bbox.right.toStringAsFixed(3)}:'
-          '${image.bbox.bottom.toStringAsFixed(3)}';
-      if (seen.add(key)) images.add(image);
-      if (images.length >= 4) break;
-    }
+    final options = combineStudyImportLists(
+      first.options,
+      second.options,
+      keyOf: (option) => option.label.toUpperCase(),
+    );
+    final images = combineStudyImportLists(
+      first.images,
+      second.images,
+      keyOf: studyImportImageKey,
+      maxItems: 4,
+    );
     return first.copyWith(
-      stem: _combineStems(first.stem, second.stem),
+      stem: combineStudyImportText(first.stem, second.stem, separator: '\n'),
       section: first.section ?? second.section,
       number: first.number ?? second.number,
       options: options,
@@ -200,28 +212,4 @@ class StudyImportDraftMerger {
       groupStem: groupStem,
     );
   }
-}
-
-String _combineStems(String first, String second) {
-  final a = first.trim();
-  final b = second.trim();
-  if (b.isEmpty) return a;
-  if (a.isEmpty) return b;
-  if (a.contains(b)) return a;
-  if (b.contains(a)) return b;
-  return '$a\n$b';
-}
-
-List<QuestionOption> _combineOptions(
-  List<QuestionOption> first,
-  List<QuestionOption> second,
-) {
-  if (second.isEmpty) return first;
-  if (first.isEmpty) return second;
-  final seen = <String>{for (final option in first) option.label.toUpperCase()};
-  final merged = <QuestionOption>[...first];
-  for (final option in second) {
-    if (seen.add(option.label.toUpperCase())) merged.add(option);
-  }
-  return merged;
 }

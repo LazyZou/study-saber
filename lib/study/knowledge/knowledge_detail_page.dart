@@ -3,6 +3,7 @@ import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/notes/study_related_notes_card.dart';
 import 'package:saber/study/widgets/study_delete_dialog.dart';
 import 'package:saber/study/widgets/study_markdown.dart';
+import 'package:saber/study/widgets/study_snack.dart';
 import 'package:study_core/study_core.dart';
 
 /// Read-only knowledge-point detail: metadata, Markdown/LaTeX content,
@@ -81,18 +82,14 @@ class _KnowledgeDetailPageState extends State<KnowledgeDetailPage> {
       await widget.dataLayer.repository.setKnowledgePointKey(_point.id, next);
       if (!mounted) return;
       setState(() => _savingKey = false);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(next ? '已标记为重点' : '已取消重点标记')));
+      showStudySnack(context, next ? '已标记为重点' : '已取消重点标记');
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _isKey = previous;
         _savingKey = false;
       });
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('更新重点标记失败：$error')));
+      showStudySnack(context, '更新重点标记失败：$error');
     }
   }
 
@@ -109,16 +106,12 @@ class _KnowledgeDetailPageState extends State<KnowledgeDetailPage> {
     try {
       await widget.dataLayer.repository.deleteKnowledgePoint(_point.id);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('已删除知识点')));
+      showStudySnack(context, '已删除知识点');
       Navigator.of(context).pop();
     } catch (error) {
       if (!mounted) return;
       setState(() => _deleting = false);
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('删除知识点失败：$error')));
+      showStudySnack(context, '删除知识点失败：$error');
     }
   }
 

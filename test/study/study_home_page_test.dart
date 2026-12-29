@@ -91,16 +91,16 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('study-home-import')));
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('study-home-import-json-option')),
+      find.byKey(const ValueKey('study-import-json-option')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey('study-home-import-ai-option')),
+      find.byKey(const ValueKey('study-import-ai-option')),
       findsOneWidget,
     );
     expect(find.text('从 PDF / 文档 / 图片 AI 整理'), findsOneWidget);
     await tester.tap(
-      find.byKey(const ValueKey('study-home-import-json-option')),
+      find.byKey(const ValueKey('study-import-json-option')),
     );
     await tester.pumpAndSettle();
     expect(find.text('导入预览'), findsOneWidget);
@@ -138,7 +138,7 @@ void main() {
       await tapImportOption(
         tester,
         'study-home-import',
-        'study-home-import-json-option',
+        'study-import-json-option',
       );
       expect(find.text('无法读取文件'), findsOneWidget);
       expect(find.textContaining('磁盘读取失败'), findsOneWidget);
@@ -151,7 +151,7 @@ void main() {
       await tapImportOption(
         tester,
         'study-home-import',
-        'study-home-import-json-option',
+        'study-import-json-option',
       );
       expect(find.text('导入预览'), findsNothing);
       expect(files.pickCalls, 2);
@@ -232,7 +232,7 @@ void main() {
       expect(find.text('导入题库 JSON'), findsOneWidget);
       expect(find.text('从 PDF / 文档 / 图片 AI 整理'), findsOneWidget);
       await tester.tap(
-        find.byKey(const ValueKey('study-home-import-json-option')),
+        find.byKey(const ValueKey('study-import-json-option')),
       );
       await tester.pumpAndSettle();
       expect(find.text('导入预览'), findsOneWidget);
@@ -301,7 +301,7 @@ void main() {
     expect(find.text('导入知识库 JSON'), findsOneWidget);
     expect(find.text('从 PDF / 文档 / 图片 AI 整理'), findsOneWidget);
     await tester.tap(
-      find.byKey(const ValueKey('study-home-import-ai-option')),
+      find.byKey(const ValueKey('study-import-ai-option')),
     );
     final previewFinder = find.text('导入预览');
     for (var i = 0; i < 60 && previewFinder.evaluate().isEmpty; i++) {
@@ -334,7 +334,7 @@ void main() {
     await tapImportOption(
       tester,
       'study-home-import',
-      'study-home-import-json-option',
+      'study-import-json-option',
     );
     expect(find.text('文件过大'), findsOneWidget);
     expect(find.textContaining('超过导入上限'), findsOneWidget);

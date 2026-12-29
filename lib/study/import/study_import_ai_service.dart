@@ -10,46 +10,17 @@ import 'package:saber/study/import/study_import_chunker.dart';
 import 'package:saber/study/import/study_import_draft.dart';
 import 'package:saber/study/import/study_import_merger.dart';
 import 'package:saber/study/import/study_import_parsing.dart';
+import 'package:saber/study/import/study_import_pipeline.dart';
 import 'package:saber/study/import/study_import_prompts.dart';
 import 'package:study_core/study_core.dart';
 
 export 'package:saber/study/import/study_import_draft.dart';
-
-/// Stage of an AI-assisted import reported through [StudyImportAiProgress].
-enum StudyImportAiStage { extracting, analyzing, assembling }
-
-/// Progress snapshot shown while a document is being analyzed.
-class StudyImportAiProgress {
-  const StudyImportAiProgress({
-    required this.stage,
-    required this.current,
-    required this.total,
-    required this.label,
-  });
-
-  final StudyImportAiStage stage;
-  final int current;
-  final int total;
-  final String label;
-}
-
-/// A readable, user-facing failure of the AI-assisted import.
-class StudyImportAiException implements Exception {
-  const StudyImportAiException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => message;
-}
-
-/// Common view of an AI-organized import result: schema JSON bytes plus the
-/// counts and warnings shown before the regular import preview.
-abstract interface class StudyImportAiOutput {
-  Uint8List get bytes;
-  String get sourceName;
-  List<String> get warnings;
-}
+export 'package:saber/study/import/study_import_pipeline.dart'
+    show
+        StudyImportAiException,
+        StudyImportAiOutput,
+        StudyImportAiProgress,
+        StudyImportAiStage;
 
 /// Output of a successful analysis: schema-1.0 question-bank JSON bytes ready
 /// to be handed to the regular preview/validate/apply flow.
@@ -334,9 +305,9 @@ String _describePendingQuestion(StudyImportDraftQuestion draft) {
 ///
 /// The model only transcribes and structures questions. Parsing, JSON repair
 /// retries, cross-chunk merging, figure cropping, identifier assignment,
-/// de-duplication and schema shape are all done locally; the produced bytes
-/// still go through the regular `prepare` → preview → `apply` flow and are
-/// never written directly.
+/// de-duplication and schema shape are all done locally by
+/// [StudyImportPipeline]; the produced bytes still go through the regular
+/// `prepare` → preview → `apply` flow and are never written directly.
 class StudyImportAiService {
   StudyImportAiService({
     required this.configStore,
@@ -363,251 +334,206 @@ class StudyImportAiService {
     void Function(StudyImportAiProgress progress)? onProgress,
     bool Function()? isCancelled,
   }) async {
-    final config = await configStore.load();
-    if (config == null) {
-      throw const StudyImportAiException('还没有配置 AI 服务。请先在“AI 设置”里填写 Base URL 和模型名称。');
-    }
-    final configError = config.validate();
-    if (configError != null) throw StudyImportAiException(configError);
-
-    onProgress?.call(
-      const StudyImportAiProgress(
-        stage: StudyImportAiStage.extracting,
-        current: 0,
-        total: 1,
-        label: '正在读取文件…',
-      ),
+    final outcome = await StudyImportPipeline(
+      configStore: configStore,
+      client: client,
+      chunker: _chunker,
+      requestTimeout: requestTimeout,
+      maxRepairAttempts: maxRepairAttempts,
+      maxOutputTokens: maxOutputTokens,
+      maxTotalAssetBytes: maxTotalAssetBytes,
+    ).run(
+      file: file,
+      handler: _QuestionBankImportHandler(),
+      onProgress: onProgress,
+      isCancelled: isCancelled,
     );
-    final StudyImportChunkSet chunkSet;
-    try {
-      chunkSet = await _chunker.chunk(
-        file: file,
-        onExtractProgress: (done, total, label) {
-          onProgress?.call(
-            StudyImportAiProgress(
-              stage: StudyImportAiStage.extracting,
-              current: done,
-              total: total,
-              label: '正在处理 $label',
-            ),
-          );
-        },
-      );
-    } on StudyImportChunkException catch (error) {
-      throw StudyImportAiException(error.message);
-    }
-    if (chunkSet.chunks.isEmpty) {
-      throw const StudyImportAiException('没有从文件里读到可整理的内容。');
-    }
-
-    final warnings = <String>[...chunkSet.warnings];
-    final merger = StudyImportDraftMerger();
-    var paperTitle = '';
-    var grade = '';
-    var subject = '';
-    var pendingQuestion = '';
-    var normalizationWarnings = 0;
-
-    for (var i = 0; i < chunkSet.chunks.length; i++) {
-      if (isCancelled?.call() ?? false) {
-        throw const StudyImportAiException('已取消。');
-      }
-      final chunk = chunkSet.chunks[i];
-      onProgress?.call(
-        StudyImportAiProgress(
-          stage: StudyImportAiStage.analyzing,
-          current: i + 1,
-          total: chunkSet.chunks.length,
-          label: '正在识别 ${chunk.label}（${i + 1}/${chunkSet.chunks.length}）',
-        ),
-      );
-      final parsed = await _analyzeChunk(
-        config: config,
-        file: file,
-        chunk: chunk,
-        index: i,
-        total: chunkSet.chunks.length,
-        hints: StudyImportPaperHints(
-          paperTitle: paperTitle,
-          grade: grade,
-          subject: subject,
-          pendingQuestion: pendingQuestion,
-        ),
-      );
-      if (paperTitle.isEmpty && parsed.paperTitle.isNotEmpty) {
-        paperTitle = parsed.paperTitle;
-      }
-      if (grade.isEmpty && parsed.grade.isNotEmpty) grade = parsed.grade;
-      if (subject.isEmpty && parsed.subject.isNotEmpty) {
-        subject = parsed.subject;
-      }
-      if (parsed.note.isNotEmpty) warnings.add('${chunk.label}：${parsed.note}');
-      normalizationWarnings += parsed.warnings.length;
-      for (final draft in parsed.questions) {
-        merger.add(draft.withChunk(i, chunk.label));
-      }
-      final lastParsed = parsed.questions.isEmpty
-          ? null
-          : parsed.questions.last;
-      pendingQuestion = lastParsed != null && lastParsed.truncated
-          ? _describePendingQuestion(lastParsed)
-          : '';
-    }
-
-    final summary = merger.finish();
-    if (summary.duplicateCount > 0) {
-      warnings.add('已跳过 ${summary.duplicateCount} 道重复识别的题目。');
-    }
-    if (summary.mergedCount > 0) {
-      warnings.add('已把 ${summary.mergedCount} 处跨页（段）续写的题目合并为完整题目。');
-    }
-    if (summary.enrichedCount > 0) {
-      warnings.add('已从重复出现的题目中补充 ${summary.enrichedCount} 处答案或解析。');
-    }
-    if (summary.truncatedCount > 0) {
-      warnings.add('有 ${summary.truncatedCount} 道题在页面末尾被截断且未找到后续内容，请在预览中核对。');
-    }
-    if (normalizationWarnings > 0) {
-      warnings.add('有 $normalizationWarnings 处题目字段不完整，已按最接近的题型保留，请在预览中核对。');
-    }
-    if (summary.drafts.isEmpty) {
-      throw const StudyImportAiException('AI 没有从这份文件里识别出题目。请确认文件清晰、确实包含题目后重试。');
-    }
-
-    onProgress?.call(
-      const StudyImportAiProgress(
-        stage: StudyImportAiStage.assembling,
-        current: 1,
-        total: 2,
-        label: '正在裁剪题图…',
-      ),
-    );
-    var drafts = summary.drafts;
-    var assets = const <String, StudyAsset>{};
-    final hasImageChunks = chunkSet.chunks.any((chunk) => chunk.isImage);
-    if (hasImageChunks && drafts.any((draft) => draft.images.isNotEmpty)) {
-      try {
-        final cropped = cropStudyImportAssets(
-          drafts: drafts,
-          chunks: chunkSet.chunks,
-          maxTotalBytes: maxTotalAssetBytes,
-        );
-        drafts = cropped.drafts;
-        assets = cropped.assets;
-        if (assets.isNotEmpty) {
-          warnings.add('已为 ${cropped.questionCount} 道题裁剪 ${assets.length} 张题图。');
-        }
-        if (cropped.skipped > 0) {
-          warnings.add('有 ${cropped.skipped} 张题图未能保存（定位不准确、超出大小限制或读取失败）。');
-        }
-      } catch (_) {
-        warnings.add('题图裁剪失败，已保留文字题目。');
-      }
-    }
-
-    onProgress?.call(
-      const StudyImportAiProgress(
-        stage: StudyImportAiStage.assembling,
-        current: 2,
-        total: 2,
-        label: '正在整理识别结果…',
-      ),
-    );
-    var document = buildStudyImportDocument(
-      fileName: file.name,
-      questions: drafts,
-      paperTitle: paperTitle,
-      grade: grade,
-      subject: subject,
-      assets: assets,
-    );
-    var encoded = const JsonEncoder.withIndent('  ').convert(document.toJson());
-    var encodedBytes = Uint8List.fromList(utf8.encode('$encoded\n'));
-    if (encodedBytes.length > StudyLimits.maxImportBytes) {
-      if (assets.isNotEmpty) {
-        warnings.add('题图使整理结果超过导入大小上限，已改为只导入文字题目。');
-        document = buildStudyImportDocument(
-          fileName: file.name,
-          questions: drafts.map((draft) => draft.withAssetIds(const [])).toList(),
-          paperTitle: paperTitle,
-          grade: grade,
-          subject: subject,
-        );
-        encoded = const JsonEncoder.withIndent('  ').convert(document.toJson());
-        encodedBytes = Uint8List.fromList(utf8.encode('$encoded\n'));
-        assets = const {};
-        drafts = drafts.map((draft) => draft.withAssetIds(const [])).toList();
-      }
-      if (encodedBytes.length > StudyLimits.maxImportBytes) {
-        throw const StudyImportAiException('识别结果过大，超过单次导入上限（32 MiB）。请拆分文件后分批导入。');
-      }
-    }
     return StudyImportAiResult(
-      bytes: encodedBytes,
-      sourceName: '${file.name}（AI 整理）',
-      questionCount: document.questions.length,
-      chunkCount: chunkSet.chunks.length,
-      warnings: List.unmodifiable(warnings),
+      bytes: outcome.bytes,
+      sourceName: outcome.sourceName,
+      questionCount: outcome.itemCount,
+      chunkCount: outcome.chunkCount,
+      warnings: outcome.warnings,
     );
   }
+}
 
-  Future<ParsedStudyImportChunk> _analyzeChunk({
-    required StudyAiConfig config,
+class _QuestionBankImportHandler
+    extends
+        StudyImportDocumentHandler<
+          ParsedStudyImportChunk,
+          StudyImportDraftQuestion
+        > {
+  String paperTitle = '';
+  String grade = '';
+  String subject = '';
+
+  @override
+  String get systemPrompt => studyImportSystemPrompt;
+
+  @override
+  String get analyzingVerb => '正在识别';
+
+  @override
+  String get cropProgressLabel => '正在裁剪题图…';
+
+  @override
+  String get cropFailureWarning => '题图裁剪失败，已保留文字题目。';
+
+  @override
+  String get dropAssetsWarning => '题图使整理结果超过导入大小上限，已改为只导入文字题目。';
+
+  @override
+  String get emptyResultMessage =>
+      'AI 没有从这份文件里识别出题目。请确认文件清晰、确实包含题目后重试。';
+
+  @override
+  String buildPrompt({
     required PickedStudyFile file,
     required StudyImportChunk chunk,
     required int index,
     required int total,
-    required StudyImportPaperHints hints,
-  }) async {
-    final originalPrompt = buildStudyImportUserPrompt(
+    required String pending,
+  }) {
+    return buildStudyImportUserPrompt(
       fileName: file.name,
       chunkLabel: chunk.label,
       index: index,
       total: total,
       isImage: chunk.isImage,
       text: chunk.text,
-      hints: hints,
+      hints: StudyImportPaperHints(
+        paperTitle: paperTitle,
+        grade: grade,
+        subject: subject,
+        pendingQuestion: pending,
+      ),
     );
-    final images = chunk.isImage
-        ? <StudyAiImage>[
-            StudyAiImage(
-              base64: base64Encode(chunk.imageBytes!),
-              mime: chunk.imageMime ?? 'image/jpeg',
-            ),
-          ]
-        : const <StudyAiImage>[];
-    var prompt = originalPrompt;
-    Object? lastError;
-    for (var attempt = 0; attempt <= maxRepairAttempts; attempt++) {
-      final String raw;
-      try {
-        raw = await client.completeWithImages(
-          config: config,
-          systemPrompt: studyImportSystemPrompt,
-          userPrompt: prompt,
-          images: images,
-          timeout: requestTimeout,
-          maxTokens: maxOutputTokens,
-        );
-      } on StudyAiException catch (error) {
-        throw StudyImportAiException('${chunk.label}：${error.message}');
-      }
-      try {
-        return parseStudyImportChunk(
-          raw,
-          chunkIndex: index,
-          chunkLabel: chunk.label,
-        );
-      } catch (error) {
-        lastError = error;
-        if (attempt == maxRepairAttempts) break;
-        prompt = buildStudyImportRepairPrompt(
-          originalPrompt: originalPrompt,
-          previousOutput: raw,
-          reason: '$error',
-        );
-      }
-    }
-    throw StudyImportAiException('${chunk.label}：AI 返回的内容多次无法解析（$lastError）。');
   }
+
+  @override
+  ParsedStudyImportChunk parse(
+    String raw, {
+    required int chunkIndex,
+    required String chunkLabel,
+  }) {
+    return parseStudyImportChunk(
+      raw,
+      chunkIndex: chunkIndex,
+      chunkLabel: chunkLabel,
+    );
+  }
+
+  @override
+  void absorbMetadata(ParsedStudyImportChunk parsed) {
+    if (paperTitle.isEmpty && parsed.paperTitle.isNotEmpty) {
+      paperTitle = parsed.paperTitle;
+    }
+    if (grade.isEmpty && parsed.grade.isNotEmpty) grade = parsed.grade;
+    if (subject.isEmpty && parsed.subject.isNotEmpty) {
+      subject = parsed.subject;
+    }
+  }
+
+  @override
+  String noteOf(ParsedStudyImportChunk parsed) => parsed.note;
+
+  @override
+  int warningCountOf(ParsedStudyImportChunk parsed) => parsed.warnings.length;
+
+  @override
+  List<StudyImportDraftQuestion> itemsOf(ParsedStudyImportChunk parsed) =>
+      parsed.questions;
+
+  @override
+  String describePending(StudyImportDraftQuestion last) =>
+      _describePendingQuestion(last);
+
+  @override
+  bool isTruncated(StudyImportDraftQuestion draft) => draft.truncated;
+
+  @override
+  StudyImportDraftQuestion attachChunk(
+    StudyImportDraftQuestion draft,
+    int index,
+    String label,
+  ) => draft.withChunk(index, label);
+
+  @override
+  StudyImportDraftMergerApi<StudyImportDraftQuestion> createMerger() =>
+      StudyImportDraftMerger();
+
+  @override
+  List<String> mergeWarnings(
+    StudyImportMergeStats<StudyImportDraftQuestion> summary,
+    int normalizationWarnings,
+  ) {
+    return [
+      if (summary.duplicateCount > 0)
+        '已跳过 ${summary.duplicateCount} 道重复识别的题目。',
+      if (summary.mergedCount > 0)
+        '已把 ${summary.mergedCount} 处跨页（段）续写的题目合并为完整题目。',
+      if (summary.enrichedCount > 0)
+        '已从重复出现的题目中补充 ${summary.enrichedCount} 处答案或解析。',
+      if (summary.truncatedCount > 0)
+        '有 ${summary.truncatedCount} 道题在页面末尾被截断且未找到后续内容，请在预览中核对。',
+      if (normalizationWarnings > 0)
+        '有 $normalizationWarnings 处题目字段不完整，已按最接近的题型保留，请在预览中核对。',
+    ];
+  }
+
+  @override
+  List<StudyImportDraftQuestion> prepareDrafts(
+    List<StudyImportDraftQuestion> drafts,
+  ) => drafts;
+
+  @override
+  bool hasImages(StudyImportDraftQuestion draft) => draft.images.isNotEmpty;
+
+  @override
+  Future<StudyImportCropOutcome<StudyImportDraftQuestion>> cropDrafts(
+    List<StudyImportDraftQuestion> drafts,
+    List<StudyImportChunk> chunks,
+    int maxTotalBytes,
+  ) async {
+    final cropped = cropStudyImportAssets(
+      drafts: drafts,
+      chunks: chunks,
+      maxTotalBytes: maxTotalBytes,
+    );
+    return StudyImportCropOutcome(
+      drafts: cropped.drafts,
+      assets: cropped.assets,
+      warnings: [
+        if (cropped.assets.isNotEmpty)
+          '已为 ${cropped.questionCount} 道题裁剪 ${cropped.assets.length} 张题图。',
+        if (cropped.skipped > 0)
+          '有 ${cropped.skipped} 张题图未能保存（定位不准确、超出大小限制或读取失败）。',
+      ],
+    );
+  }
+
+  @override
+  StudyImportBuiltDocument buildDocument({
+    required String fileName,
+    required List<StudyImportDraftQuestion> drafts,
+    required Map<String, StudyAsset> assets,
+  }) {
+    final document = buildStudyImportDocument(
+      fileName: fileName,
+      questions: drafts,
+      paperTitle: paperTitle,
+      grade: grade,
+      subject: subject,
+      assets: assets,
+    );
+    return StudyImportBuiltDocument(
+      json: document.toJson(),
+      itemCount: document.questions.length,
+    );
+  }
+
+  @override
+  StudyImportDraftQuestion clearAssetIds(StudyImportDraftQuestion draft) =>
+      draft.withAssetIds(const []);
 }

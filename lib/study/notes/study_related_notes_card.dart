@@ -7,6 +7,7 @@ import 'package:saber/data/file_manager/file_manager.dart';
 import 'package:saber/data/routes.dart';
 import 'package:saber/pages/editor/editor.dart';
 import 'package:saber/study/data/study_data_layer.dart';
+import 'package:saber/study/widgets/study_snack.dart';
 import 'package:study_core/study_core.dart';
 
 /// Shows notes that were generated from, or inserted a reference to, a study
@@ -79,11 +80,7 @@ class _StudyRelatedNotesCardState extends State<StudyRelatedNotesCard> {
   Future<void> _open(String notePath) async {
     if (!_noteExists(notePath)) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('这份笔记文件已不存在，可以点击右侧按钮清理关联。')),
-        );
+      showStudySnack(context, '这份笔记文件已不存在，可以点击右侧按钮清理关联。');
       return;
     }
     await context.push(RoutePaths.editFilePath(notePath));
@@ -96,9 +93,7 @@ class _StudyRelatedNotesCardState extends State<StudyRelatedNotesCard> {
       if (mounted) await _load();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('清理关联失败：$error')));
+      showStudySnack(context, '清理关联失败：$error');
     }
   }
 

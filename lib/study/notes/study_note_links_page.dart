@@ -6,6 +6,7 @@ import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/knowledge/knowledge_detail_page.dart';
 import 'package:saber/study/questions/question_detail_page.dart';
+import 'package:saber/study/widgets/study_snack.dart';
 import 'package:study_core/study_core.dart';
 
 /// Lists the knowledge points and questions recorded as sources for a note.
@@ -152,9 +153,7 @@ class _StudyNoteLinksPageState extends State<StudyNoteLinksPage> {
 
   void _showMissing() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('这个知识点或题目已不存在。')));
+    showStudySnack(context, '这个知识点或题目已不存在。');
   }
 
   @override

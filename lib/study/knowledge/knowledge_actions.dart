@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/knowledge/knowledge_import_preview_page.dart';
+import 'package:saber/study/widgets/study_snack.dart';
+import 'package:saber/study/import/study_import_messages.dart';
 import 'package:study_core/study_core.dart';
 
 String importResultMessage(StudyImportResult result) {
@@ -29,13 +31,7 @@ String exportFileName(StudyDocumentType type, DateTime now) {
       '${two(now.hour)}${two(now.minute)}${two(now.second)}.json';
 }
 
-String _friendlyError(Object error) {
-  var message = error.toString();
-  if (message.startsWith('Exception: ')) {
-    message = message.substring('Exception: '.length);
-  }
-  return message;
-}
+String _friendlyError(Object error) => studyFriendlyErrorMessage(error);
 
 void _showErrorDialog(
   BuildContext context, {
@@ -126,7 +122,6 @@ Future<void> exportStudyDocument(
   required StudyDocumentType type,
   ValueChanged<bool>? onBusyChanged,
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
   final label = type == StudyDocumentType.knowledgeBase ? '知识库' : '题库';
   onBusyChanged?.call(true);
   try {
@@ -139,29 +134,20 @@ Future<void> exportStudyDocument(
     );
     if (!context.mounted) return;
     final location = outcome.location;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text(
-            outcome.saved
-                ? (location == null || location.isEmpty
-                      ? '$label JSON 已导出。'
-                      : '$label JSON 已导出：$location')
-                : '已取消导出。',
-          ),
-        ),
-      );
+    showStudySnack(
+      context,
+      outcome.saved
+          ? (location == null || location.isEmpty
+                ? '$label JSON 已导出。'
+                : '$label JSON 已导出：$location')
+          : '已取消导出。',
+    );
   } on StudyExportException catch (error) {
     if (!context.mounted) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('导出失败：${error.message}')));
+    showStudySnack(context, '导出失败：${error.message}');
   } catch (error) {
     if (!context.mounted) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('导出失败：${_friendlyError(error)}')));
+    showStudySnack(context, '导出失败：${_friendlyError(error)}');
   } finally {
     onBusyChanged?.call(false);
   }

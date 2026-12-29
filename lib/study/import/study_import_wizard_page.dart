@@ -7,6 +7,7 @@ import 'package:saber/study/ai/study_ai_settings_page.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/import/study_import_ai_service.dart';
+import 'package:saber/study/import/study_import_messages.dart';
 import 'package:saber/study/import/study_kb_import_ai_service.dart';
 import 'package:saber/study/knowledge/knowledge_import_preview_page.dart';
 import 'package:study_core/study_core.dart';
@@ -44,6 +45,40 @@ class StudyImportWizardPage extends StatefulWidget {
   State<StudyImportWizardPage> createState() => _StudyImportWizardPageState();
 }
 
+/// User-facing copy that differs between the two AI import targets.
+class _WizardCopy {
+  const _WizardCopy({
+    required this.introTitle,
+    required this.introDescription,
+    required this.progressHint,
+  });
+
+  final String introTitle;
+  final String introDescription;
+  final String progressHint;
+
+  static _WizardCopy of(bool isKnowledgeBase) {
+    if (isKnowledgeBase) {
+      return const _WizardCopy(
+        introTitle: '上传教材、讲义或笔记，由 AI 整理成知识点',
+        introDescription:
+            '文件会按页（段）发送到你在“AI 设置”里配置的模型服务，模型需要支持读取图片；'
+            '跨页知识点的续写会自动合并，依赖图形的知识点会尽量裁剪出配图；'
+            '整理结果会先在“导入预览”里显示，确认后才会写入知识库。',
+        progressHint: 'AI 正在逐页整理知识点，页数较多时需要几分钟，请保持应用在前台。',
+      );
+    }
+    return const _WizardCopy(
+      introTitle: '上传试卷或资料，由 AI 识别成题目',
+      introDescription:
+          '文件会按页（段）发送到你在“AI 设置”里配置的模型服务，模型需要读取图片；'
+          '跨页题目的续写会自动合并，依赖图形的题目会尽量裁剪出题图；'
+          '识别结果会先在“导入预览”里显示，确认后才会写入题库。',
+      progressHint: 'AI 正在逐页识别题目，页数较多时需要几分钟，请保持应用在前台。',
+    );
+  }
+}
+
 class _StudyImportWizardPageState extends State<StudyImportWizardPage> {
   bool _working = false;
   bool _cancelled = false;
@@ -54,6 +89,8 @@ class _StudyImportWizardPageState extends State<StudyImportWizardPage> {
 
   bool get _isKnowledgeBase =>
       widget.target == StudyImportAiTarget.knowledgeBase;
+
+  _WizardCopy get _copy => _WizardCopy.of(_isKnowledgeBase);
 
   @override
   void initState() {
@@ -92,7 +129,7 @@ class _StudyImportWizardPageState extends State<StudyImportWizardPage> {
     }
     if (!mounted) return;
     final configError = config == null
-        ? '还没有配置 AI 服务。请先在“AI 设置”里填写 Base URL 和模型名称。'
+        ? studyImportMissingAiConfigMessage
         : config.validate();
     if (configError != null) {
       setState(() {
@@ -259,13 +296,7 @@ class _StudyImportWizardPageState extends State<StudyImportWizardPage> {
     );
   }
 
-  String _friendlyMessage(Object error) {
-    var message = error.toString();
-    if (message.startsWith('Exception: ')) {
-      message = message.substring('Exception: '.length);
-    }
-    return message;
-  }
+  String _friendlyMessage(Object error) => studyFriendlyErrorMessage(error);
 
   @override
   Widget build(BuildContext context) {
@@ -304,16 +335,9 @@ class _StudyImportWizardPageState extends State<StudyImportWizardPage> {
       color: theme.colorScheme.onSurfaceVariant,
       height: 1.55,
     );
-    final title = _isKnowledgeBase
-        ? '上传教材、讲义或笔记，由 AI 整理成知识点'
-        : '上传试卷或资料，由 AI 识别成题目';
-    final description = _isKnowledgeBase
-        ? '文件会按页（段）发送到你在“AI 设置”里配置的模型服务，模型需要支持读取图片；'
-              '跨页知识点的续写会自动合并，依赖图形的知识点会尽量裁剪出配图；'
-              '整理结果会先在“导入预览”里显示，确认后才会写入知识库。'
-        : '文件会按页（段）发送到你在“AI 设置”里配置的模型服务，模型需要支持读取图片；'
-              '跨页题目的续写会自动合并，依赖图形的题目会尽量裁剪出题图；'
-              '识别结果会先在“导入预览”里显示，确认后才会写入题库。';
+    final copy = _copy;
+    final title = copy.introTitle;
+    final description = copy.introDescription;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(18),
@@ -365,9 +389,7 @@ class _StudyImportWizardPageState extends State<StudyImportWizardPage> {
         : progress.stage == StudyImportAiStage.extracting
         ? null
         : (progress.current / progress.total).clamp(0.0, 1.0).toDouble();
-    final hint = _isKnowledgeBase
-        ? 'AI 正在逐页整理知识点，页数较多时需要几分钟，请保持应用在前台。'
-        : 'AI 正在逐页识别题目，页数较多时需要几分钟，请保持应用在前台。';
+    final hint = _copy.progressHint;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(18),

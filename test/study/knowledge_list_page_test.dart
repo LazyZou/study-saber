@@ -207,15 +207,15 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('study-knowledge-import')));
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('study-knowledge-import-json-option')),
+      find.byKey(const ValueKey('study-import-json-option')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey('study-knowledge-import-ai-option')),
+      find.byKey(const ValueKey('study-import-ai-option')),
       findsOneWidget,
     );
     await tester.tap(
-      find.byKey(const ValueKey('study-knowledge-import-json-option')),
+      find.byKey(const ValueKey('study-import-json-option')),
     );
     await tester.pumpAndSettle();
     expect(find.text('导入预览'), findsOneWidget);
@@ -250,7 +250,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('study-knowledge-import')));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey('study-knowledge-import-ai-option')),
+      find.byKey(const ValueKey('study-import-ai-option')),
     );
     await tester.pumpAndSettle();
     expect(files.pickDocumentCalls, 1);
@@ -311,7 +311,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('study-knowledge-import')));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(const ValueKey('study-knowledge-import-ai-option')),
+      find.byKey(const ValueKey('study-import-ai-option')),
     );
     final previewFinder = find.text('导入预览');
     for (var i = 0; i < 60 && previewFinder.evaluate().isEmpty; i++) {

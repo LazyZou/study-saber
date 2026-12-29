@@ -13,6 +13,7 @@ import 'package:saber/study/questions/question_list_page.dart'
     show studyQuestionTypeLabel;
 import 'package:saber/study/widgets/study_delete_dialog.dart';
 import 'package:saber/study/widgets/study_markdown.dart';
+import 'package:saber/study/widgets/study_snack.dart';
 import 'package:study_core/study_core.dart';
 
 int _aiGenerationCounter = 0;
@@ -160,9 +161,7 @@ class _QuestionDetailPageState extends State<QuestionDetailPage> {
 
   void _showSnack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showStudySnack(context, message);
   }
 
   Future<void> _setAiLinkStatus(

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:saber/study/import/study_import_draft.dart';
+import 'package:saber/study/import/study_import_merge_utils.dart';
 
 /// One normalized knowledge point produced by the model, before local
 /// identifiers are assigned.
@@ -56,7 +57,8 @@ class StudyKbImportDraft {
   final List<String> assetIds;
 
   /// Title with whitespace removed and lower-cased, used for de-duplication.
-  String get normalizedTitle => _compactWhitespace(title).toLowerCase();
+  String get normalizedTitle =>
+      compactStudyImportWhitespace(title).toLowerCase();
 
   /// Chapter path joined with `/` for fingerprints and compatibility checks.
   String get chapterKey =>
@@ -148,5 +150,3 @@ class StudyKbImportDraft {
     );
   }
 }
-
-String _compactWhitespace(String value) => value.replaceAll(RegExp(r'\s+'), '');
