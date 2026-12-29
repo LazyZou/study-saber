@@ -1,7 +1,10 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:saber/study/ai/study_ai_config.dart';
+import 'package:saber/study/ai/study_ai_service.dart';
 import 'package:saber/study/files/study_file_service.dart';
 import 'package:saber/study/knowledge/knowledge_list_page.dart';
 
@@ -59,10 +62,22 @@ void main() {
 
   late StudyUiHarness harness;
   late FakeStudyFileService files;
+  late StudyAiDependencies ai;
 
   setUp(() async {
     harness = await createStudyUiHarness();
     files = FakeStudyFileService();
+    final store = FakeStudyAiConfigStore(
+      config: const StudyAiConfig(
+        baseUrl: 'https://api.example.test/v1',
+        model: 'fake-model',
+        apiKey: 'test-placeholder-list-key',
+      ),
+    );
+    ai = StudyAiDependencies(
+      store: store,
+      service: StudyAiService(store: store, client: FakeStudyAiClient()),
+    );
     await importKnowledgePoints(harness.dataLayer, _filterFixture());
   });
 
@@ -75,7 +90,11 @@ void main() {
     (tester) async {
       await pumpStudyApp(
         tester,
-        KnowledgeListPage(dataLayer: harness.dataLayer, files: files),
+        KnowledgeListPage(
+          dataLayer: harness.dataLayer,
+          files: files,
+          ai: ai,
+        ),
         size: const Size(1200, 900),
       );
       expect(find.text('共 4 个知识点'), findsOneWidget);
@@ -153,7 +172,7 @@ void main() {
   ) async {
     await pumpStudyApp(
       tester,
-      KnowledgeListPage(dataLayer: harness.dataLayer, files: files),
+      KnowledgeListPage(dataLayer: harness.dataLayer, files: files, ai: ai),
       size: const Size(390, 844),
     );
     expect(find.byKey(const ValueKey('study-chapter-picker')), findsOneWidget);
@@ -176,7 +195,7 @@ void main() {
   ) async {
     await pumpStudyApp(
       tester,
-      KnowledgeListPage(dataLayer: harness.dataLayer, files: files),
+      KnowledgeListPage(dataLayer: harness.dataLayer, files: files, ai: ai),
       size: const Size(390, 844),
     );
     expect(find.text('共 4 个知识点'), findsOneWidget);
@@ -186,6 +205,18 @@ void main() {
       bytes: exampleBytes('valid-knowledge-base.json'),
     );
     await tester.tap(find.byKey(const ValueKey('study-knowledge-import')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('study-knowledge-import-json-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('study-knowledge-import-ai-option')),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('study-knowledge-import-json-option')),
+    );
     await tester.pumpAndSettle();
     expect(find.text('导入预览'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('study-import-confirm')));
@@ -201,6 +232,111 @@ void main() {
     expect(exported['type'], 'knowledge_base');
     expect(exported['knowledge_points'], hasLength(6));
     expect(find.textContaining('知识库 JSON 已导出'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('knowledge list import menu opens the AI import wizard', (
+    tester,
+  ) async {
+    files.pickedDocument = PickedStudyFile(
+      name: 'handout.pdf',
+      bytes: Uint8List(0),
+    );
+    await pumpStudyApp(
+      tester,
+      KnowledgeListPage(dataLayer: harness.dataLayer, files: files, ai: ai),
+      size: const Size(390, 844),
+    );
+    await tester.tap(find.byKey(const ValueKey('study-knowledge-import')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('study-knowledge-import-ai-option')),
+    );
+    await tester.pumpAndSettle();
+    expect(files.pickDocumentCalls, 1);
+    expect(find.text('AI 整理导入'), findsOneWidget);
+    expect(find.text('上传教材、讲义或笔记，由 AI 整理成知识点'), findsOneWidget);
+    expect(find.textContaining('不支持图片与文档整理'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('knowledge list AI import previews and imports knowledge points', (
+    tester,
+  ) async {
+    final store = FakeStudyAiConfigStore(
+      config: const StudyAiConfig(
+        baseUrl: 'https://api.example.test/v1',
+        model: 'fake-vision',
+        apiKey: 'test-placeholder-list-key',
+      ),
+    );
+    final vision = FakeStudyAiVisionClient(
+      responses: [
+        jsonEncode({
+          'document_title': '七年级数学讲义',
+          'grade': '七年级',
+          'subject': '数学',
+          'textbook_version': '人教版',
+          'volume': '上册',
+          'knowledge_points': [
+            {
+              'title': '数轴',
+              'chapter_path': ['第一章 有理数', '1.1 正数和负数'],
+              'summary': '理解数轴的三要素。',
+              'content': '规定了原点、正方向和单位长度的直线叫数轴。',
+              'keywords': ['数轴', '原点'],
+              'difficulty': 1,
+            },
+          ],
+        }),
+      ],
+    );
+    final visionAi = StudyAiDependencies(
+      store: store,
+      service: StudyAiService(store: store, client: vision),
+    );
+    files.pickedDocument = PickedStudyFile(
+      name: '讲义.txt',
+      bytes: Uint8List.fromList(utf8.encode('规定了原点、正方向和单位长度的直线叫数轴。')),
+    );
+    await pumpStudyApp(
+      tester,
+      KnowledgeListPage(
+        dataLayer: harness.dataLayer,
+        files: files,
+        ai: visionAi,
+      ),
+      size: const Size(390, 844),
+    );
+    await tester.tap(find.byKey(const ValueKey('study-knowledge-import')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('study-knowledge-import-ai-option')),
+    );
+    final previewFinder = find.text('导入预览');
+    for (var i = 0; i < 60 && previewFinder.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+    expect(vision.calls, 1);
+    expect(vision.usedImages, [false]);
+    expect(previewFinder, findsOneWidget);
+    expect(find.text('知识点总数'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('study-import-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text('共 5 个知识点'), findsOneWidget);
+    expect(find.textContaining('已导入知识库：新增 1 个知识点'), findsOneWidget);
+    final stored = await harness.dataLayer.repository.getAllKnowledgePoints();
+    final imported = stored.where((point) => point.title == '数轴').single;
+    expect(imported.grade, '七年级');
+    expect(imported.subject, '数学');
+    expect(imported.textbookVersion, '人教版');
+    expect(imported.volume, '上册');
+    expect(imported.chapterPath, ['第一章 有理数', '1.1 正数和负数']);
+    expect(imported.summary, '理解数轴的三要素。');
+    expect(imported.keywords, ['数轴', '原点']);
+    expect(imported.difficulty, 1);
+    expect(imported.source, '讲义.txt · 第 1 段');
     expect(tester.takeException(), isNull);
   });
 }

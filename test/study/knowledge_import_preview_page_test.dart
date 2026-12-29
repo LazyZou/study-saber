@@ -69,6 +69,10 @@ void main() {
       expect(find.text('知识库'), findsOneWidget);
       expect(find.text('可导入'), findsOneWidget);
       expect(find.text('valid-knowledge-base.json'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('study-import-editors')),
+        findsOneWidget,
+      );
       for (final label in [
         '知识点总数',
         '新增知识点',
@@ -200,6 +204,7 @@ void main() {
       expect(find.text('题目总数'), findsOneWidget);
       expect(find.text('新增题目'), findsOneWidget);
       expect(find.text('更新题目'), findsOneWidget);
+      expect(find.byKey(const ValueKey('study-import-editors')), findsNothing);
       final confirm = tester.widget<FilledButton>(
         find.byKey(const ValueKey('study-import-confirm')),
       );
@@ -215,6 +220,75 @@ void main() {
       expect(applied!.preview.counts.newPapers, 1);
       expect(await harness.dataLayer.repository.countQuestions(), 2);
       expect(await harness.dataLayer.repository.countPapers(), 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'knowledge preview edits title, grade and subject before applying',
+    (tester) async {
+      final plan = await harness.dataLayer.formats.prepare(
+        knowledgeBaseBytes([
+          makeKnowledgePoint(
+            id: 'KP-EDIT',
+            title: '旧标题',
+            grade: '七年级',
+            subject: '数学',
+            keywords: const ['保留关键词'],
+          ),
+        ]),
+        sourceName: 'editable.json',
+      );
+      StudyImportResult? applied;
+      await openPreview(tester, plan, (result) => applied = result);
+      expect(
+        find.byKey(const ValueKey('study-import-editors')),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('study-import-edit-title-0')),
+        '   ',
+      );
+      await tester.tap(find.byKey(const ValueKey('study-import-confirm')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('study-import-edit-error')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('标题、年级和学科都不能为空'), findsOneWidget);
+      expect(applied, isNull);
+      expect(await harness.dataLayer.repository.countKnowledgePoints(), 0);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('study-import-edit-title-0')),
+        '新标题',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('study-import-edit-grade-0')),
+        '八年级',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('study-import-edit-subject-0')),
+        '物理',
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('study-import-edit-error')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('study-import-confirm')));
+      await tester.pumpAndSettle();
+      expect(applied, isNotNull);
+      final stored = await harness.dataLayer.repository.getKnowledgePoint(
+        'KP-EDIT',
+      );
+      expect(stored, isNotNull);
+      expect(stored!.title, '新标题');
+      expect(stored.grade, '八年级');
+      expect(stored.subject, '物理');
+      expect(stored.keywords, ['保留关键词']);
+      expect(stored.content, '这里是知识点正文。');
       expect(tester.takeException(), isNull);
     },
   );

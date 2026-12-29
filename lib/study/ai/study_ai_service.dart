@@ -79,10 +79,33 @@ abstract class StudyAiClient {
   });
 }
 
+/// An image attached to a multimodal chat request.
+class StudyAiImage {
+  const StudyAiImage({required this.base64, required this.mime});
+
+  /// Standard base64 payload without a `data:` URL prefix.
+  final String base64;
+  final String mime;
+}
+
+/// Optional capability of an OpenAI-compatible chat client: sending images
+/// alongside the text prompt to a vision-capable model. Kept separate from
+/// [StudyAiClient] so text-only clients and test fakes remain valid.
+abstract class StudyAiVisionClient {
+  Future<String> completeWithImages({
+    required StudyAiConfig config,
+    required String systemPrompt,
+    required String userPrompt,
+    required List<StudyAiImage> images,
+    required Duration timeout,
+    int? maxTokens,
+  });
+}
+
 /// Sends a minimal OpenAI-compatible chat-completions request and returns the
 /// raw assistant message content. API keys and headers are never logged or
 /// included in thrown errors.
-class HttpStudyAiClient implements StudyAiClient {
+class HttpStudyAiClient implements StudyAiClient, StudyAiVisionClient {
   HttpStudyAiClient({http.Client Function()? clientFactory})
     : _clientFactory = clientFactory ?? http.Client.new;
 
@@ -94,6 +117,53 @@ class HttpStudyAiClient implements StudyAiClient {
     required String systemPrompt,
     required String userPrompt,
     required Duration timeout,
+  }) {
+    return _post(
+      config: config,
+      systemPrompt: systemPrompt,
+      userContent: userPrompt,
+      timeout: timeout,
+      maxTokens: null,
+    );
+  }
+
+  @override
+  Future<String> completeWithImages({
+    required StudyAiConfig config,
+    required String systemPrompt,
+    required String userPrompt,
+    required List<StudyAiImage> images,
+    required Duration timeout,
+    int? maxTokens,
+  }) {
+    final Object userContent;
+    if (images.isEmpty) {
+      userContent = userPrompt;
+    } else {
+      userContent = <Map<String, Object?>>[
+        {'type': 'text', 'text': userPrompt},
+        for (final image in images)
+          {
+            'type': 'image_url',
+            'image_url': {'url': 'data:${image.mime};base64,${image.base64}'},
+          },
+      ];
+    }
+    return _post(
+      config: config,
+      systemPrompt: systemPrompt,
+      userContent: userContent,
+      timeout: timeout,
+      maxTokens: maxTokens,
+    );
+  }
+
+  Future<String> _post({
+    required StudyAiConfig config,
+    required String systemPrompt,
+    required Object userContent,
+    required Duration timeout,
+    required int? maxTokens,
   }) async {
     final validationError = config.validate();
     if (validationError != null) throw StudyAiException(validationError);
@@ -109,9 +179,10 @@ class HttpStudyAiClient implements StudyAiClient {
       'model': config.model.trim(),
       'stream': false,
       'temperature': 0.2,
+      if (maxTokens != null) 'max_tokens': maxTokens,
       'messages': [
         {'role': 'system', 'content': systemPrompt},
-        {'role': 'user', 'content': userPrompt},
+        {'role': 'user', 'content': userContent},
       ],
     });
 

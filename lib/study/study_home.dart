@@ -7,13 +7,15 @@ import 'package:saber/study/ai/study_ai_service.dart';
 import 'package:saber/study/ai/study_ai_settings_page.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
+import 'package:saber/study/import/study_import_wizard_page.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
 import 'package:saber/study/knowledge/knowledge_list_page.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
 import 'package:saber/study/notes/study_note_picker_controller.dart';
 import 'package:saber/study/notes/study_note_picker_page.dart';
 import 'package:saber/study/questions/question_list_page.dart';
-import 'package:study_core/study_core.dart' show StudyDocumentType;
+import 'package:study_core/study_core.dart'
+    show StudyDocumentType, StudyImportResult;
 
 /// Study-library landing page for the knowledge base, question bank and AI
 /// settings. Original Saber notes/PDF/sync remain reachable elsewhere.
@@ -181,8 +183,11 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
   Future<void> _openKnowledgeBase() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) =>
-            KnowledgeListPage(dataLayer: widget.dataLayer, files: widget.files),
+        builder: (_) => KnowledgeListPage(
+          dataLayer: widget.dataLayer,
+          files: widget.files,
+          ai: widget.ai,
+        ),
       ),
     );
     if (mounted) await _refreshCounts();
@@ -249,6 +254,53 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
     }
   }
 
+  Future<void> _showImportOptions(StudyDocumentType type) async {
+    if (_busy) return;
+    final isKnowledgeBase = type == StudyDocumentType.knowledgeBase;
+    final choice = await showModalBottomSheet<_HomeImportChoice>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const ValueKey('study-home-import-json-option'),
+              leading: const Icon(Icons.description_outlined),
+              title: Text(isKnowledgeBase ? '导入知识库 JSON' : '导入题库 JSON'),
+              subtitle: Text(
+                isKnowledgeBase
+                    ? '选择已经整理好的知识库 JSON 文件'
+                    : '选择已经整理好的题库 JSON 文件',
+              ),
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(_HomeImportChoice.json),
+            ),
+            ListTile(
+              key: const ValueKey('study-home-import-ai-option'),
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text('从 PDF / 文档 / 图片 AI 整理'),
+              subtitle: Text(
+                isKnowledgeBase
+                    ? '上传教材、讲义或笔记，由 AI 整理成知识点后预览导入'
+                    : '上传试卷或资料，由 AI 识别成题目后预览导入',
+              ),
+              onTap: () => Navigator.of(sheetContext).pop(_HomeImportChoice.ai),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case _HomeImportChoice.json:
+        await _importStudyJson();
+      case _HomeImportChoice.ai:
+        await _importStudyWithAi(type);
+    }
+  }
+
   Future<void> _importStudyJson() async {
     if (_busy) return;
     setState(() => _importing = true);
@@ -257,6 +309,33 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
         context,
         dataLayer: widget.dataLayer,
         files: widget.files,
+      );
+      if (!mounted || result == null) return;
+      await _refreshCounts();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(importResultMessage(result))));
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _importStudyWithAi(StudyDocumentType type) async {
+    if (_busy) return;
+    setState(() => _importing = true);
+    try {
+      final result = await Navigator.of(context).push<StudyImportResult>(
+        MaterialPageRoute<StudyImportResult>(
+          builder: (_) => StudyImportWizardPage(
+            dataLayer: widget.dataLayer,
+            files: widget.files,
+            ai: widget.ai,
+            target: type == StudyDocumentType.knowledgeBase
+                ? StudyImportAiTarget.knowledgeBase
+                : StudyImportAiTarget.questionBank,
+          ),
+        ),
       );
       if (!mounted || result == null) return;
       await _refreshCounts();
@@ -354,7 +433,8 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
                     subtitleKey: const ValueKey('study-knowledge-count'),
                     description:
                         '按年级、学科和章节浏览知识点，支持标题、关键词、摘要与正文搜索；'
-                        '详情页渲染 Markdown 与 LaTeX。导入前会先校验并预览。',
+                        '详情页渲染 Markdown 与 LaTeX。支持导入知识库 JSON，或上传 PDF、'
+                        'Word 文档、图片让 AI 整理成知识点，预览确认后入库。',
                     onRefresh: _countError != null ? _refreshCounts : null,
                     actions: [
                       FilledButton.icon(
@@ -365,9 +445,13 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
                       ),
                       OutlinedButton.icon(
                         key: const ValueKey('study-home-import'),
-                        onPressed: _busy ? null : _importStudyJson,
+                        onPressed: _busy
+                            ? null
+                            : () => _showImportOptions(
+                                StudyDocumentType.knowledgeBase,
+                              ),
                         icon: const Icon(Icons.file_upload_outlined, size: 19),
-                        label: const Text('导入 JSON'),
+                        label: const Text('导入知识库'),
                       ),
                       OutlinedButton.icon(
                         key: const ValueKey('study-home-export'),
@@ -391,7 +475,8 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
                     subtitleKey: const ValueKey('study-question-count'),
                     description:
                         '按年级、学科、试卷与题型筛选题目，搜索题干和选项；查看题干、选项与附件图，'
-                        '答案可按需显示或隐藏，原答案/原解析与 AI 内容分区展示，并支持手动和 AI 知识点关联。',
+                        '答案可按需显示或隐藏，原答案/原解析与 AI 内容分区展示，并支持手动和 AI 知识点关联。'
+                        '支持导入题库 JSON，或上传试卷、资料让 AI 识别成题目后预览导入。',
                     onRefresh: _countError != null ? _refreshCounts : null,
                     actions: [
                       FilledButton.icon(
@@ -402,9 +487,12 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
                       ),
                       OutlinedButton.icon(
                         key: const ValueKey('study-import-question-bank'),
-                        onPressed: _busy ? null : _importStudyJson,
+                        onPressed: _busy
+                            ? null
+                            : () =>
+                                  _showImportOptions(StudyDocumentType.questionBank),
                         icon: const Icon(Icons.file_upload_outlined, size: 19),
-                        label: const Text('导入 JSON'),
+                        label: const Text('导入题库'),
                       ),
                       OutlinedButton.icon(
                         key: const ValueKey('study-export-question-bank'),
@@ -426,8 +514,8 @@ class _StudyHomeContentState extends State<_StudyHomeContent> {
                     title: 'AI 设置',
                     subtitle: 'OpenAI 兼容接口 · 本地服务可留空 API Key',
                     description:
-                        '配置 Base URL、模型名称和 API Key，并可测试连接。API Key 保存在系统安全存储；'
-                        '只有你在题目详情页手动点击“AI 分析”时才会发送当前题目与候选知识点片段。',
+                        '配置 Base URL、模型名称和 API Key，并可测试连接。'
+                        'API Key 保存在系统安全存储。',
                     actions: [
                       FilledButton.tonalIcon(
                         key: const ValueKey('study-open-ai-settings'),
@@ -642,3 +730,5 @@ class _HomeLoadError extends StatelessWidget {
     );
   }
 }
+
+enum _HomeImportChoice { json, ai }

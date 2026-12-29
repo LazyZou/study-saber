@@ -165,6 +165,9 @@ class FakeStudyFileService extends StudyFileService {
 
   PickedStudyFile? pickedFile;
   Object? pickError;
+  PickedStudyFile? pickedDocument;
+  Object? pickDocumentError;
+  int pickDocumentCalls = 0;
   StudySaveResult saveResult = const StudySaveResult.saved(
     'file:///tmp/saber-export.json',
   );
@@ -180,6 +183,14 @@ class FakeStudyFileService extends StudyFileService {
     final error = pickError;
     if (error != null) throw error;
     return pickedFile;
+  }
+
+  @override
+  Future<PickedStudyFile?> pickStudyDocument() async {
+    pickDocumentCalls++;
+    final error = pickDocumentError;
+    if (error != null) throw error;
+    return pickedDocument;
   }
 
   @override
@@ -256,6 +267,55 @@ class FakeStudyAiClient implements StudyAiClient {
     final failure = error;
     if (failure != null) throw failure;
     return response;
+  }
+}
+
+/// Fake client that also supports the vision entry point used by the
+/// AI-assisted import wizard. Text prompts and page images are both recorded.
+class FakeStudyAiVisionClient implements StudyAiClient, StudyAiVisionClient {
+  FakeStudyAiVisionClient({this.responses = const [], this.error});
+
+  List<String> responses;
+  Object? error;
+  int calls = 0;
+  final List<String> userPrompts = [];
+  final List<List<StudyAiImage>> imageRequests = [];
+  final List<bool> usedImages = [];
+
+  @override
+  Future<String> complete({
+    required StudyAiConfig config,
+    required String systemPrompt,
+    required String userPrompt,
+    required Duration timeout,
+  }) {
+    return completeWithImages(
+      config: config,
+      systemPrompt: systemPrompt,
+      userPrompt: userPrompt,
+      images: const [],
+      timeout: timeout,
+    );
+  }
+
+  @override
+  Future<String> completeWithImages({
+    required StudyAiConfig config,
+    required String systemPrompt,
+    required String userPrompt,
+    required List<StudyAiImage> images,
+    required Duration timeout,
+    int? maxTokens,
+  }) async {
+    final index = calls;
+    calls++;
+    userPrompts.add(userPrompt);
+    imageRequests.add(images);
+    usedImages.add(images.isNotEmpty);
+    final failure = error;
+    if (failure != null) throw failure;
+    if (responses.isEmpty) return '';
+    return responses[index < responses.length ? index : responses.length - 1];
   }
 }
 

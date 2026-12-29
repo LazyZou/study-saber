@@ -4,8 +4,10 @@ import 'dart:math' as math;
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/data/routes.dart';
+import 'package:saber/study/ai/study_ai_service.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
+import 'package:saber/study/import/study_import_wizard_page.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
 import 'package:saber/study/knowledge/knowledge_chapter_tree.dart';
 import 'package:saber/study/knowledge/knowledge_detail_page.dart';
@@ -22,11 +24,13 @@ class KnowledgeListPage extends StatefulWidget {
     super.key,
     required this.dataLayer,
     required this.files,
+    required this.ai,
     this.noteGenerator,
   });
 
   final StudyDataLayer dataLayer;
   final StudyFileService files;
+  final StudyAiDependencies ai;
   final StudyNoteGenerator? noteGenerator;
 
   @override
@@ -79,6 +83,43 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
     setState(() {});
   }
 
+  Future<void> _showImportOptions() async {
+    if (_importing) return;
+    final choice = await showModalBottomSheet<_ImportChoice>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const ValueKey('study-knowledge-import-json-option'),
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('导入知识库 JSON'),
+              subtitle: const Text('选择已经整理好的知识库 JSON 文件'),
+              onTap: () => Navigator.of(sheetContext).pop(_ImportChoice.json),
+            ),
+            ListTile(
+              key: const ValueKey('study-knowledge-import-ai-option'),
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text('从 PDF / 文档 / 图片 AI 整理'),
+              subtitle: const Text('上传教材、讲义或笔记，由 AI 整理成知识点后预览导入'),
+              onTap: () => Navigator.of(sheetContext).pop(_ImportChoice.ai),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case _ImportChoice.json:
+        await _import();
+      case _ImportChoice.ai:
+        await _importWithAi();
+    }
+  }
+
   Future<void> _import() async {
     if (_importing) return;
     setState(() => _importing = true);
@@ -87,6 +128,31 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
         context,
         dataLayer: widget.dataLayer,
         files: widget.files,
+      );
+      if (!mounted || result == null) return;
+      await _controller.load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(importResultMessage(result))));
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _importWithAi() async {
+    if (_importing) return;
+    setState(() => _importing = true);
+    try {
+      final result = await Navigator.of(context).push<StudyImportResult>(
+        MaterialPageRoute<StudyImportResult>(
+          builder: (_) => StudyImportWizardPage(
+            dataLayer: widget.dataLayer,
+            files: widget.files,
+            ai: widget.ai,
+            target: StudyImportAiTarget.knowledgeBase,
+          ),
+        ),
       );
       if (!mounted || result == null) return;
       await _controller.load();
@@ -392,8 +458,10 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
                 ),
                 IconButton(
                   key: const ValueKey('study-knowledge-import'),
-                  tooltip: '导入知识库 JSON',
-                  onPressed: _importing || _exporting ? null : _import,
+                  tooltip: '导入知识库（JSON / AI 整理）',
+                  onPressed: _importing || _exporting
+                      ? null
+                      : _showImportOptions,
                   icon: const Icon(Icons.file_upload_outlined),
                 ),
                 IconButton(
@@ -748,7 +816,7 @@ class _KnowledgeListPageState extends State<KnowledgeListPage> {
       return _EmptyState(
         hasAnyPoints: _controller.allPoints.isNotEmpty,
         hasActiveFilters: _controller.hasActiveFilters,
-        onImport: _import,
+        onImport: _showImportOptions,
         onClearFilters: _clearFilters,
       );
     }
@@ -1049,7 +1117,7 @@ class _EmptyState extends StatelessWidget {
               Text(
                 filteredEmpty
                     ? '试试更换关键词，或清除当前筛选条件。'
-                    : '导入 AI 整理好的知识库 JSON，即可在本机浏览、筛选和检索知识点。',
+                    : '导入知识库 JSON，或上传 PDF、Word 文档、图片让 AI 整理成知识点，即可在本机浏览、筛选和检索。',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                   height: 1.55,
@@ -1069,7 +1137,7 @@ class _EmptyState extends StatelessWidget {
                   key: const ValueKey('study-empty-import'),
                   onPressed: onImport,
                   icon: const Icon(Icons.file_upload_outlined),
-                  label: const Text('导入知识库 JSON'),
+                  label: const Text('导入知识库'),
                 ),
             ],
           ),
@@ -1125,3 +1193,5 @@ class _LoadErrorState extends StatelessWidget {
     );
   }
 }
+
+enum _ImportChoice { json, ai }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -240,6 +241,13 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('study-question-import')));
     await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('study-import-json-option')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('study-import-ai-option')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('study-import-json-option')));
+    await tester.pumpAndSettle();
     expect(find.text('导入预览'), findsOneWidget);
     expect(find.text('题库'), findsOneWidget);
     expect(find.text('新增题目'), findsOneWidget);
@@ -257,6 +265,28 @@ void main() {
     expect(exported['questions'], hasLength(5));
     expect(exported['papers'], hasLength(4));
     expect(find.textContaining('题库 JSON 已导出'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('question list import menu opens the AI import wizard', (
+    tester,
+  ) async {
+    files.pickedDocument = PickedStudyFile(
+      name: 'paper.pdf',
+      bytes: Uint8List(0),
+    );
+    await pumpStudyApp(
+      tester,
+      QuestionListPage(dataLayer: harness.dataLayer, files: files, ai: ai),
+      size: const Size(390, 844),
+    );
+    await tester.tap(find.byKey(const ValueKey('study-question-import')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('study-import-ai-option')));
+    await tester.pumpAndSettle();
+    expect(files.pickDocumentCalls, 1);
+    expect(find.text('AI 整理导入'), findsOneWidget);
+    expect(find.textContaining('不支持图片与文档整理'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

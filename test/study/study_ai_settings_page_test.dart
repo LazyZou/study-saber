@@ -51,6 +51,8 @@ void main() {
       isTrue,
     );
     expect(find.textContaining('正在使用本地 HTTP 地址'), findsOneWidget);
+    expect(find.textContaining('只有你点击'), findsNothing);
+    expect(find.textContaining('不会自动上传整本教材'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('study-ai-toggle-key')));
     await tester.pump();
     expect(

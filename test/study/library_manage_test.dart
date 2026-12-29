@@ -87,7 +87,7 @@ void main() {
       final repo = harness.dataLayer.repository;
       await pumpStudyApp(
         tester,
-        KnowledgeListPage(dataLayer: harness.dataLayer, files: files),
+        KnowledgeListPage(dataLayer: harness.dataLayer, files: files, ai: ai),
         size: const Size(1200, 1000),
       );
       expect(find.text('共 4 个知识点'), findsOneWidget);

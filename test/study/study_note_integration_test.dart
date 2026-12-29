@@ -405,6 +405,7 @@ void main() {
       KnowledgeListPage(
         dataLayer: harness.dataLayer,
         files: FakeStudyFileService(),
+        ai: fakeAi(),
         noteGenerator: memoryGenerator(writer, renderer),
       ),
       size: const Size(1200, 900),

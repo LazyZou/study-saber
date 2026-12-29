@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,17 @@ void main() {
   tearDown(() async {
     await harness.dispose();
   });
+
+  Future<void> tapImportOption(
+    WidgetTester tester,
+    String buttonKey,
+    String optionKey,
+  ) async {
+    await tester.tap(find.byKey(ValueKey(buttonKey)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey(optionKey)));
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('home exposes knowledge base, question bank and AI settings', (
     tester,
@@ -78,6 +90,19 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('study-home-import')));
     await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('study-home-import-json-option')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('study-home-import-ai-option')),
+      findsOneWidget,
+    );
+    expect(find.text('从 PDF / 文档 / 图片 AI 整理'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('study-home-import-json-option')),
+    );
+    await tester.pumpAndSettle();
     expect(find.text('导入预览'), findsOneWidget);
     expect(find.text('知识库'), findsOneWidget);
     expect(find.text('可导入'), findsOneWidget);
@@ -110,8 +135,11 @@ void main() {
         StudyHomePage(dataLayer: harness.dataLayer, files: files),
       );
       files.pickError = const FormatException('磁盘读取失败');
-      await tester.tap(find.byKey(const ValueKey('study-home-import')));
-      await tester.pumpAndSettle();
+      await tapImportOption(
+        tester,
+        'study-home-import',
+        'study-home-import-json-option',
+      );
       expect(find.text('无法读取文件'), findsOneWidget);
       expect(find.textContaining('磁盘读取失败'), findsOneWidget);
       await tester.tap(find.text('知道了'));
@@ -120,8 +148,11 @@ void main() {
 
       files.pickError = null;
       files.pickedFile = null;
-      await tester.tap(find.byKey(const ValueKey('study-home-import')));
-      await tester.pumpAndSettle();
+      await tapImportOption(
+        tester,
+        'study-home-import',
+        'study-home-import-json-option',
+      );
       expect(find.text('导入预览'), findsNothing);
       expect(files.pickCalls, 2);
 
@@ -198,6 +229,12 @@ void main() {
         find.byKey(const ValueKey('study-import-question-bank')),
       );
       await tester.pumpAndSettle();
+      expect(find.text('导入题库 JSON'), findsOneWidget);
+      expect(find.text('从 PDF / 文档 / 图片 AI 整理'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('study-home-import-json-option')),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('导入预览'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('study-import-confirm')));
       await tester.pumpAndSettle();
@@ -218,6 +255,71 @@ void main() {
     },
   );
 
+  testWidgets('home offers AI import and finishes a knowledge import', (
+    tester,
+  ) async {
+    final store = FakeStudyAiConfigStore(
+      config: const StudyAiConfig(
+        baseUrl: 'https://api.example.test/v1',
+        model: 'home-vision',
+        apiKey: 'test-placeholder-home-vision-key',
+      ),
+    );
+    final vision = FakeStudyAiVisionClient(
+      responses: [
+        jsonEncode({
+          'document_title': '高一物理讲义',
+          'grade': '高一',
+          'subject': '物理',
+          'knowledge_points': [
+            {
+              'title': '匀变速直线运动',
+              'content': '速度随时间均匀变化的直线运动叫匀变速直线运动。',
+              'keywords': ['匀变速'],
+            },
+          ],
+        }),
+      ],
+    );
+    final visionAi = StudyAiDependencies(
+      store: store,
+      service: StudyAiService(store: store, client: vision),
+    );
+    files.pickedDocument = PickedStudyFile(
+      name: '物理讲义.txt',
+      bytes: Uint8List.fromList(utf8.encode('速度随时间均匀变化的直线运动叫匀变速直线运动。')),
+    );
+    await pumpStudyApp(
+      tester,
+      StudyHomePage(dataLayer: harness.dataLayer, files: files, ai: visionAi),
+      size: const Size(600, 1600),
+    );
+    expect(find.textContaining('才会发送当前题目'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('study-home-import')));
+    await tester.pumpAndSettle();
+    expect(find.text('导入知识库 JSON'), findsOneWidget);
+    expect(find.text('从 PDF / 文档 / 图片 AI 整理'), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey('study-home-import-ai-option')),
+    );
+    final previewFinder = find.text('导入预览');
+    for (var i = 0; i < 60 && previewFinder.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+    expect(vision.calls, 1);
+    expect(vision.usedImages, [false]);
+    expect(previewFinder, findsOneWidget);
+    expect(find.text('调整知识点'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('study-import-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text('本地已保存 1 个知识点'), findsOneWidget);
+    expect(find.textContaining('已导入知识库：新增 1 个知识点'), findsOneWidget);
+    expect(await harness.dataLayer.repository.countKnowledgePoints(), 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('oversized JSON is rejected before bytes are read', (
     tester,
   ) async {
@@ -229,8 +331,11 @@ void main() {
       actualBytes: 40 * 1024 * 1024,
       maxBytes: 32 * 1024 * 1024,
     );
-    await tester.tap(find.byKey(const ValueKey('study-home-import')));
-    await tester.pumpAndSettle();
+    await tapImportOption(
+      tester,
+      'study-home-import',
+      'study-home-import-json-option',
+    );
     expect(find.text('文件过大'), findsOneWidget);
     expect(find.textContaining('超过导入上限'), findsOneWidget);
     expect(find.textContaining('40 MiB'), findsOneWidget);

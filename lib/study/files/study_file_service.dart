@@ -5,6 +5,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:study_core/study_core.dart';
 
+/// Upper bound for a source document chosen for AI-assisted import. PDFs with
+/// many scanned pages are larger than a finished JSON import.
+const int maxStudyDocumentBytes = 64 * 1024 * 1024;
+
 /// A JSON file chosen by the user for import.
 class PickedStudyFile {
   const PickedStudyFile({required this.name, required this.bytes});
@@ -188,6 +192,36 @@ class StudyFileService {
       throw StudyFileTooLargeException(
         actualBytes: length,
         maxBytes: StudyLimits.maxImportBytes,
+      );
+    }
+    return PickedStudyFile(name: file.name, bytes: await file.readAsBytes());
+  }
+
+  /// Picks a PDF, Word document, text file or image for AI-assisted import.
+  Future<PickedStudyFile?> pickStudyDocument() async {
+    final file = await FilePicker.pickFile(
+      dialogTitle: '选择试卷或资料（PDF、Word、文本或图片）',
+      type: FileType.custom,
+      allowedExtensions: const [
+        'pdf',
+        'docx',
+        'txt',
+        'md',
+        'markdown',
+        'png',
+        'jpg',
+        'jpeg',
+        'webp',
+        'bmp',
+        'gif',
+      ],
+    );
+    if (file == null) return null;
+    final length = file.lengthSync() ?? await file.length();
+    if (length != null && length > maxStudyDocumentBytes) {
+      throw StudyFileTooLargeException(
+        actualBytes: length,
+        maxBytes: maxStudyDocumentBytes,
       );
     }
     return PickedStudyFile(name: file.name, bytes: await file.readAsBytes());

@@ -6,6 +6,7 @@ import 'package:saber/data/routes.dart';
 import 'package:saber/study/ai/study_ai_service.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:saber/study/files/study_file_service.dart';
+import 'package:saber/study/import/study_import_wizard_page.dart';
 import 'package:saber/study/knowledge/knowledge_actions.dart';
 import 'package:saber/study/notes/study_note_generate_dialog.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
@@ -90,6 +91,43 @@ class _QuestionListPageState extends State<QuestionListPage> {
     setState(() {});
   }
 
+  Future<void> _showImportOptions() async {
+    if (_importing) return;
+    final choice = await showModalBottomSheet<_ImportChoice>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              key: const ValueKey('study-import-json-option'),
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('导入题库 JSON'),
+              subtitle: const Text('选择已经整理好的题库 JSON 文件'),
+              onTap: () => Navigator.of(sheetContext).pop(_ImportChoice.json),
+            ),
+            ListTile(
+              key: const ValueKey('study-import-ai-option'),
+              leading: const Icon(Icons.auto_awesome_outlined),
+              title: const Text('从 PDF / 文档 / 图片 AI 整理'),
+              subtitle: const Text('上传试卷或资料，由 AI 识别成题目后预览导入'),
+              onTap: () => Navigator.of(sheetContext).pop(_ImportChoice.ai),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case _ImportChoice.json:
+        await _import();
+      case _ImportChoice.ai:
+        await _importWithAi();
+    }
+  }
+
   Future<void> _import() async {
     if (_importing) return;
     setState(() => _importing = true);
@@ -98,6 +136,30 @@ class _QuestionListPageState extends State<QuestionListPage> {
         context,
         dataLayer: widget.dataLayer,
         files: widget.files,
+      );
+      if (!mounted || result == null) return;
+      await _controller.load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(importResultMessage(result))));
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _importWithAi() async {
+    if (_importing) return;
+    setState(() => _importing = true);
+    try {
+      final result = await Navigator.of(context).push<StudyImportResult>(
+        MaterialPageRoute<StudyImportResult>(
+          builder: (_) => StudyImportWizardPage(
+            dataLayer: widget.dataLayer,
+            files: widget.files,
+            ai: widget.ai,
+          ),
+        ),
       );
       if (!mounted || result == null) return;
       await _controller.load();
@@ -276,8 +338,10 @@ class _QuestionListPageState extends State<QuestionListPage> {
                 ),
                 IconButton(
                   key: const ValueKey('study-question-import'),
-                  tooltip: '导入题库 JSON',
-                  onPressed: _importing || _exporting ? null : _import,
+                  tooltip: '导入题库',
+                  onPressed: _importing || _exporting
+                      ? null
+                      : _showImportOptions,
                   icon: const Icon(Icons.file_upload_outlined),
                 ),
                 IconButton(
@@ -553,7 +617,7 @@ class _QuestionListPageState extends State<QuestionListPage> {
       return _QuestionEmptyState(
         hasAnyQuestions: _controller.allQuestions.isNotEmpty,
         hasActiveFilters: _controller.hasActiveFilters,
-        onImport: _import,
+        onImport: _showImportOptions,
         onClearFilters: _clearFilters,
       );
     }
@@ -804,7 +868,7 @@ class _QuestionEmptyState extends StatelessWidget {
               Text(
                 filteredEmpty
                     ? '试试更换关键词，或清除当前筛选条件。'
-                    : '导入 AI 整理好的题库 JSON，即可在本机浏览试卷、筛选题目和查看解析。',
+                    : '可以导入整理好的题库 JSON，也可以上传 PDF、Word 文档或图片，由 AI 识别成题目后预览导入。',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                   height: 1.55,
@@ -824,7 +888,7 @@ class _QuestionEmptyState extends StatelessWidget {
                   key: const ValueKey('study-question-empty-import'),
                   onPressed: onImport,
                   icon: const Icon(Icons.file_upload_outlined),
-                  label: const Text('导入题库 JSON'),
+                  label: const Text('导入题库'),
                 ),
             ],
           ),
@@ -879,3 +943,5 @@ class _QuestionLoadError extends StatelessWidget {
     );
   }
 }
+
+enum _ImportChoice { json, ai }

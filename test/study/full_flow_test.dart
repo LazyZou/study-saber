@@ -77,6 +77,10 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('study-home-import')));
       await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('study-home-import-json-option')),
+      );
+      await tester.pumpAndSettle();
       expect(find.text('导入预览'), findsOneWidget);
       expect(find.text('知识库'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('study-import-confirm')));
@@ -115,6 +119,10 @@ void main() {
       );
       await tester.tap(
         find.byKey(const ValueKey('study-import-question-bank')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('study-home-import-json-option')),
       );
       await tester.pumpAndSettle();
       expect(find.text('导入预览'), findsOneWidget);

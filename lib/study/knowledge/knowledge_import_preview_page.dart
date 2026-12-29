@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:saber/study/data/study_data_layer.dart';
 import 'package:study_core/study_core.dart';
@@ -27,6 +30,27 @@ class _KnowledgeImportPreviewPageState
   bool _working = false;
   List<StudyIssue> _runtimeErrors = const [];
   String? _runtimeFailure;
+  String? _editError;
+  final List<_PointEditController> _pointEditors = [];
+
+  @override
+  void initState() {
+    super.initState();
+    final document = widget.plan.document;
+    if (widget.plan.preview.valid && document is KnowledgeBaseDocument) {
+      for (final point in document.knowledgePoints) {
+        _pointEditors.add(_PointEditController(point));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final editor in _pointEditors) {
+      editor.dispose();
+    }
+    super.dispose();
+  }
 
   StudyImportPreview get _preview => widget.plan.preview;
 
@@ -40,13 +64,37 @@ class _KnowledgeImportPreviewPageState
 
   Future<void> _apply() async {
     if (!_canApply) return;
+    final document = widget.plan.document;
+    KnowledgeBaseDocument? edited;
+    if (document is KnowledgeBaseDocument && _pointEditors.isNotEmpty) {
+      edited = _buildEditedDocument(document);
+      if (edited == null) return;
+    }
     setState(() {
       _working = true;
       _runtimeErrors = const [];
       _runtimeFailure = null;
     });
     try {
-      final result = await widget.dataLayer.formats.apply(widget.plan);
+      var plan = widget.plan;
+      if (edited != null) {
+        final bytes = Uint8List.fromList(
+          utf8.encode(jsonEncode(edited.toJson())),
+        );
+        plan = await widget.dataLayer.formats.prepare(
+          bytes,
+          sourceName: widget.plan.preview.sourceName,
+        );
+        if (!plan.preview.valid) {
+          if (!mounted) return;
+          setState(() {
+            _working = false;
+            _runtimeErrors = plan.preview.errors;
+          });
+          return;
+        }
+      }
+      final result = await widget.dataLayer.formats.apply(plan);
       if (!mounted) return;
       Navigator.of(context).pop<StudyImportResult>(result);
     } on StudyImportException catch (error) {
@@ -62,6 +110,58 @@ class _KnowledgeImportPreviewPageState
         _runtimeFailure = error.toString();
       });
     }
+  }
+
+  /// Applies the inline title/grade/subject edits to the parsed document.
+  /// Returns null and shows an inline error when a required field is blank.
+  KnowledgeBaseDocument? _buildEditedDocument(KnowledgeBaseDocument document) {
+    final points = <KnowledgePoint>[];
+    for (var i = 0; i < document.knowledgePoints.length; i++) {
+      final point = document.knowledgePoints[i];
+      final editor = _pointEditors[i];
+      final title = editor.title.text.trim();
+      final grade = editor.grade.text.trim();
+      final subject = editor.subject.text.trim();
+      if (title.isEmpty || grade.isEmpty || subject.isEmpty) {
+        setState(
+          () => _editError = '第 ${i + 1} 个知识点的标题、年级和学科都不能为空。',
+        );
+        return null;
+      }
+      if (title == point.title &&
+          grade == point.grade &&
+          subject == point.subject) {
+        points.add(point);
+        continue;
+      }
+      points.add(
+        KnowledgePoint(
+          id: point.id,
+          grade: grade,
+          subject: subject,
+          textbookVersion: point.textbookVersion,
+          volume: point.volume,
+          chapterPath: point.chapterPath,
+          title: title,
+          summary: point.summary,
+          content: point.content,
+          keywords: point.keywords,
+          difficulty: point.difficulty,
+          prerequisiteIds: point.prerequisiteIds,
+          relatedIds: point.relatedIds,
+          assetIds: point.assetIds,
+          source: point.source,
+        ),
+      );
+    }
+    return KnowledgeBaseDocument(
+      knowledgePoints: points,
+      assets: document.assets,
+    );
+  }
+
+  void _clearEditError() {
+    if (_editError != null) setState(() => _editError = null);
   }
 
   String get _statusLabel {
@@ -98,6 +198,10 @@ class _KnowledgeImportPreviewPageState
                       _buildOverview(theme),
                       const SizedBox(height: 16),
                       _buildCounts(theme),
+                      if (_pointEditors.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        _buildPointEditors(theme),
+                      ],
                       if (!_preview.valid)
                         _NoticeCard(
                           icon: Icons.error_outline,
@@ -282,6 +386,59 @@ class _KnowledgeImportPreviewPageState
     );
   }
 
+  Widget _buildPointEditors(ThemeData theme) {
+    final document = widget.plan.document;
+    if (document is! KnowledgeBaseDocument) return const SizedBox.shrink();
+    return Card(
+      key: const ValueKey('study-import-editors'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.edit_outlined,
+                  size: 20,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Text('调整知识点', style: theme.textTheme.titleMedium),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '导入前可以修改每个知识点的标题、年级和学科；这三项不能为空。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (_editError != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _editError!,
+                key: const ValueKey('study-import-edit-error'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+            const SizedBox(height: 6),
+            for (var i = 0; i < _pointEditors.length; i++)
+              _PointEditorCard(
+                index: i,
+                point: document.knowledgePoints[i],
+                controller: _pointEditors[i],
+                onChanged: _clearEditError,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildFooter(BuildContext context) {
     final theme = Theme.of(context);
     return Material(
@@ -317,6 +474,112 @@ class _KnowledgeImportPreviewPageState
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _PointEditController {
+  _PointEditController(KnowledgePoint point)
+    : title = TextEditingController(text: point.title),
+      grade = TextEditingController(text: point.grade),
+      subject = TextEditingController(text: point.subject);
+
+  final TextEditingController title;
+  final TextEditingController grade;
+  final TextEditingController subject;
+
+  void dispose() {
+    title.dispose();
+    grade.dispose();
+    subject.dispose();
+  }
+}
+
+class _PointEditorCard extends StatelessWidget {
+  const _PointEditorCard({
+    required this.index,
+    required this.point,
+    required this.controller,
+    required this.onChanged,
+  });
+
+  final int index;
+  final KnowledgePoint point;
+  final _PointEditController controller;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final chapter = point.chapterPath.join(' / ');
+    return Container(
+      key: ValueKey('study-import-edit-card-$index'),
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            chapter.isEmpty
+                ? '知识点 ${index + 1}'
+                : '知识点 ${index + 1} · $chapter',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: ValueKey('study-import-edit-title-$index'),
+            controller: controller.title,
+            onChanged: (_) => onChanged(),
+            textInputAction: TextInputAction.next,
+            decoration: const InputDecoration(
+              labelText: '标题',
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: ValueKey('study-import-edit-grade-$index'),
+                  controller: controller.grade,
+                  onChanged: (_) => onChanged(),
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: '年级',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  key: ValueKey('study-import-edit-subject-$index'),
+                  controller: controller.subject,
+                  onChanged: (_) => onChanged(),
+                  textInputAction: TextInputAction.done,
+                  decoration: const InputDecoration(
+                    labelText: '学科',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

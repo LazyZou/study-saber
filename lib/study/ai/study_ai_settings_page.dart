@@ -203,36 +203,6 @@ class _StudyAiSettingsPageState extends State<StudyAiSettingsPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: [
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: colors.secondaryContainer.withValues(alpha: 0.6),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.privacy_tip_outlined,
-                        color: colors.onSecondaryContainer,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '只有你点击“测试连接”或题目详情中的“AI 分析”时才会发送网络请求。'
-                          '发送内容仅包括当前题目、原答案/原解析（如有）和必要的候选知识点片段，'
-                          '不会自动上传整本教材或整个知识库。API Key 保存在系统安全存储，'
-                          '不写入学习库数据库、日志或导出 JSON。',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: colors.onSecondaryContainer,
-                            height: 1.55,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
                 if (_loadingConfig)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 16),
