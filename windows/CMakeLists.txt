@@ -95,6 +95,22 @@ install(CODE "
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
 
+# Install the bundled LibreOffice runtime used for offline DOCX -> PDF
+# conversion. It is provisioned by windows/scripts/prepare_libreoffice.ps1 and
+# intentionally kept out of version control because of its size.
+set(LIBREOFFICE_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libreoffice")
+if(NOT EXISTS "${LIBREOFFICE_RUNTIME_DIR}/program/soffice.com")
+  message(FATAL_ERROR
+    "Missing bundled LibreOffice runtime at ${LIBREOFFICE_RUNTIME_DIR}. "
+    "Run windows/scripts/prepare_libreoffice.ps1 before building Windows.")
+endif()
+install(CODE "
+  if(NOT EXISTS \"\${CMAKE_INSTALL_PREFIX}/libreoffice/program/soffice.com\")
+    message(STATUS \"Copying bundled LibreOffice runtime...\")
+    file(COPY \"${LIBREOFFICE_RUNTIME_DIR}/\" DESTINATION \"\${CMAKE_INSTALL_PREFIX}/libreoffice\")
+  endif()
+" COMPONENT Runtime)
+
 # Install the AOT library on non-Debug builds only.
 install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release

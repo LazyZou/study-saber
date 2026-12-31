@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 import 'package:image/image.dart' as img;
 import 'package:pdfrx/pdfrx.dart';
 import 'package:saber/study/files/study_file_service.dart';
+import 'package:saber/study/import/study_import_docx_renderer.dart';
 
 /// Kind of user-supplied document that can be turned into study questions.
 enum StudyImportSourceKind {
@@ -74,6 +75,7 @@ class StudyImportChunker {
     this.maxImageEdgePixels = 1600,
     this.jpegQuality = 80,
     this.renderPdfPages,
+    this.convertDocxToPdf,
   });
 
   /// Upper bound of PDF pages processed in one import.
@@ -90,6 +92,10 @@ class StudyImportChunker {
   /// of one page.
   final Future<List<Uint8List>> Function(PickedStudyFile file, int maxPages)?
   renderPdfPages;
+
+  /// Optional `.docx` to PDF conversion hook. When omitted, desktop imports
+  /// use local Word/LibreOffice tooling and mobile imports fall back to text.
+  final StudyDocxToPdfConverter? convertDocxToPdf;
 
   static const Set<String> _textExtensions = {'txt', 'md', 'markdown', 'text'};
   static const Set<String> _imageExtensions = {
@@ -130,7 +136,7 @@ class StudyImportChunker {
       case StudyImportSourceKind.pdf:
         return _chunkPdf(file, onExtractProgress);
       case StudyImportSourceKind.docx:
-        return _chunkDocx(file);
+        return _chunkDocx(file, onExtractProgress);
       case StudyImportSourceKind.plainText:
         return _chunkText(_decodeText(file));
       case StudyImportSourceKind.image:
@@ -174,10 +180,7 @@ class StudyImportChunker {
     await pdfrxFlutterInitialize();
     final PdfDocument document;
     try {
-      document = await PdfDocument.openData(
-        file.bytes,
-        sourceName: file.name,
-      );
+      document = await PdfDocument.openData(file.bytes, sourceName: file.name);
     } catch (error) {
       throw StudyImportChunkException('无法打开这个 PDF（$error）。请确认文件没有损坏或加密。');
     }
@@ -235,7 +238,10 @@ class StudyImportChunker {
     }
   }
 
-  StudyImportChunkSet _chunkDocx(PickedStudyFile file) {
+  Future<StudyImportChunkSet> _chunkDocx(
+    PickedStudyFile file,
+    void Function(int done, int total, String label)? onExtractProgress,
+  ) async {
     final Archive archive;
     try {
       archive = ZipDecoder().decodeBytes(file.bytes);
@@ -260,14 +266,69 @@ class StudyImportChunker {
       documentEntry.readBytes() ?? const <int>[],
       allowMalformed: true,
     );
+    final hasVisualContent = docxContainsVisualContent(xml, archive);
+    if (hasVisualContent) {
+      try {
+        onExtractProgress?.call(0, 1, '正在将 Word 转为页面');
+        final converter = convertDocxToPdf ?? convertStudyDocxToPdf;
+        final converted = await converter(file.bytes);
+        if (converted != null && converted.isNotEmpty) {
+          final convertedFile = PickedStudyFile(
+            name: file.name,
+            bytes: converted,
+          );
+          final List<Uint8List> pageImages;
+          final warnings = <String>[];
+          final override = renderPdfPages;
+          if (override != null) {
+            pageImages = await override(convertedFile, maxPdfPages);
+          } else {
+            final rendered = await _renderPdfPages(
+              convertedFile,
+              onExtractProgress,
+            );
+            pageImages = rendered.images;
+            warnings.addAll(rendered.warnings);
+          }
+          final chunks = <StudyImportChunk>[
+            for (var i = 0; i < pageImages.length; i++)
+              StudyImportChunk(
+                label: '第 ${i + 1} 页',
+                imageBytes: pageImages[i],
+                imageMime: 'image/jpeg',
+              ),
+          ];
+          if (chunks.isNotEmpty) {
+            return StudyImportChunkSet(
+              kind: StudyImportSourceKind.docx,
+              chunks: chunks,
+              warnings: warnings,
+            );
+          }
+        }
+      } catch (_) {
+        // Fall through to text extraction with an explicit warning below.
+      }
+    }
     final text = extractDocxPlainText(xml);
     if (text.trim().isEmpty) {
-      throw const StudyImportChunkException(
-        '这个 Word 文档里没有可读取的文字。如果是截图拼成的文档，请把页面截图后选择图片导入。',
+      throw StudyImportChunkException(
+        hasVisualContent
+            ? '这个 Word 文档里没有可读取的文字；当前环境无法把页面转为图片。'
+                  '请先用 WPS/Word 将该文档导出为 PDF，再重新导入。'
+            : '这个 Word 文档里没有可读取的文字。如果是截图拼成的文档，请把页面截图后选择图片导入。',
       );
     }
     final set = _chunkText(text);
-    return StudyImportChunkSet(kind: StudyImportSourceKind.docx, chunks: set.chunks);
+    return StudyImportChunkSet(
+      kind: StudyImportSourceKind.docx,
+      chunks: set.chunks,
+      warnings: [
+        if (hasVisualContent)
+          '检测到 Word 文档包含图片或公式，但当前环境无法把页面转为图片，本次仅导入文字，配图或公式可能缺失。'
+              '请先用 WPS/Word 将该文档导出为 PDF，再重新导入。',
+      ],
+    );
   }
 
   StudyImportChunkSet _chunkText(String rawText) {
@@ -302,7 +363,10 @@ class StudyImportChunker {
           start < paragraph.length;
           start += maxTextChunkCharacters
         ) {
-          final end = math.min(start + maxTextChunkCharacters, paragraph.length);
+          final end = math.min(
+            start + maxTextChunkCharacters,
+            paragraph.length,
+          );
           chunks.add(
             StudyImportChunk(
               label: '第 ${chunks.length + 1} 段',
@@ -390,14 +454,10 @@ class StudyImportChunker {
         bytes[1] == 0xBB &&
         bytes[2] == 0xBF) {
       offset = 3;
-    } else if (bytes.length >= 2 &&
-        bytes[0] == 0xFF &&
-        bytes[1] == 0xFE) {
+    } else if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
       // UTF-16 little endian (common for Windows "Unicode" text files).
       return _decodeUtf16(bytes, littleEndian: true);
-    } else if (bytes.length >= 2 &&
-        bytes[0] == 0xFE &&
-        bytes[1] == 0xFF) {
+    } else if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
       return _decodeUtf16(bytes, littleEndian: false);
     }
     try {
@@ -426,6 +486,24 @@ class _PdfRenderResult {
 
   final List<Uint8List> images;
   final List<String> warnings;
+}
+
+/// Whether a `.docx` contains figures, embedded objects or equations that the
+/// plain-text extractor cannot preserve. Such documents should be rendered to
+/// page images before being sent to the vision model.
+bool docxContainsVisualContent(String documentXml, Archive archive) {
+  if (RegExp(r'<w:(?:drawing|object|pict)(?:\s|>|/)').hasMatch(documentXml)) {
+    return true;
+  }
+  if (RegExp(r'<m:oMath(?:\s|>|/)').hasMatch(documentXml)) return true;
+  for (final entry in archive.files) {
+    if (entry.isFile &&
+        entry.name.startsWith('word/media/') &&
+        entry.name.length > 'word/media/'.length) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /// Extracts readable paragraph text from a `word/document.xml` payload
@@ -459,28 +537,31 @@ String extractDocxPlainText(String documentXml) {
 
 String _decodeXmlEntities(String value) {
   if (!value.contains('&')) return value;
-  return value.replaceAllMapped(RegExp(r'&(#x[0-9a-fA-F]+|#\d+|lt|gt|amp|quot|apos);'), (match) {
-    final entity = match.group(1)!;
-    switch (entity) {
-      case 'lt':
-        return '<';
-      case 'gt':
-        return '>';
-      case 'amp':
-        return '&';
-      case 'quot':
-        return '"';
-      case 'apos':
-        return "'";
-    }
-    if (entity.startsWith('#x')) {
-      final code = int.tryParse(entity.substring(2), radix: 16);
-      return code == null ? match.group(0)! : String.fromCharCode(code);
-    }
-    if (entity.startsWith('#')) {
-      final code = int.tryParse(entity.substring(1));
-      return code == null ? match.group(0)! : String.fromCharCode(code);
-    }
-    return match.group(0)!;
-  });
+  return value.replaceAllMapped(
+    RegExp(r'&(#x[0-9a-fA-F]+|#\d+|lt|gt|amp|quot|apos);'),
+    (match) {
+      final entity = match.group(1)!;
+      switch (entity) {
+        case 'lt':
+          return '<';
+        case 'gt':
+          return '>';
+        case 'amp':
+          return '&';
+        case 'quot':
+          return '"';
+        case 'apos':
+          return "'";
+      }
+      if (entity.startsWith('#x')) {
+        final code = int.tryParse(entity.substring(2), radix: 16);
+        return code == null ? match.group(0)! : String.fromCharCode(code);
+      }
+      if (entity.startsWith('#')) {
+        final code = int.tryParse(entity.substring(1));
+        return code == null ? match.group(0)! : String.fromCharCode(code);
+      }
+      return match.group(0)!;
+    },
+  );
 }

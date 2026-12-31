@@ -50,6 +50,7 @@ import 'package:saber/data/tools/select.dart';
 import 'package:saber/data/tools/shape_pen.dart';
 import 'package:saber/i18n/strings.g.dart';
 import 'package:saber/pages/home/whiteboard.dart';
+import 'package:saber/study/import/study_import_docx_renderer.dart';
 import 'package:saber/study/notes/study_note_builder.dart';
 import 'package:saber/study/notes/study_note_generator.dart';
 import 'package:saber/study/notes/study_note_insertion.dart';
@@ -1306,19 +1307,72 @@ class EditorState extends State<Editor> {
     ]).then((list) => list.nonNulls.toList());
   }
 
-  /// Prompts the user to pick a PDF to import.
-  /// Returns whether a PDF was picked.
+  /// Prompts the user to pick a PDF or DOCX to import into this note.
+  /// Returns whether pages were imported.
   Future<bool> importPdf() async {
     if (coreInfo.readOnly) return false;
     if (!Editor.canRasterPdf) return false;
 
     final file = await FilePicker.pickFile(
       type: FileType.custom,
-      allowedExtensions: ['pdf'],
+      allowedExtensions: ['pdf', 'docx'],
     );
     if (file == null) return false;
+    final path = file.path;
+    if (path == null) return false;
 
-    return importPdfFromFilePath(file.path!);
+    if (path.toLowerCase().endsWith('.docx')) {
+      return _importDocxIntoNote(path);
+    }
+    return importPdfFromFilePath(path);
+  }
+
+  Future<bool> _importDocxIntoNote(String docxPath) async {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.of(context);
+    final dialogFuture = showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            SizedBox(width: 16),
+            Expanded(child: Text('正在将 DOCX 转换为 PDF，请稍候…')),
+          ],
+        ),
+      ),
+    );
+    var dialogOpen = true;
+
+    try {
+      final pdfPath = await convertStudyDocxFileToTempPdf(docxPath);
+      if (pdfPath == null) {
+        throw const FormatException('DOCX 转换 PDF 失败');
+      }
+
+      if (!mounted) return false;
+      navigator.pop();
+      dialogOpen = false;
+      await dialogFuture;
+      if (!mounted) return false;
+      return await importPdfFromFilePath(pdfPath);
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('DOCX 转换失败，无法导入到当前笔记。请确认文件没有损坏，或先导出为 PDF 后重试。'),
+          ),
+        );
+      }
+      return false;
+    } finally {
+      if (dialogOpen && mounted) navigator.pop();
+    }
   }
 
   Future<bool> importPdfFromFilePath(String path) async {

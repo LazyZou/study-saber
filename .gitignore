@@ -70,3 +70,10 @@ coverage/
 # Study library local-only toolchain/release folders
 .toolchain/
 /lastRealease/
+
+# Bundled Windows LibreOffice runtime (provisioned by
+# windows/scripts/prepare_libreoffice.ps1, too large for git)
+/windows/libreoffice/
+
+# Local temporary build workspace (includes signing artifacts)
+.tmp_build/

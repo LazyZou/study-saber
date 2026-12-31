@@ -19,6 +19,7 @@ import java.io.IOException
 class MainActivity: FlutterActivity() {
     private companion object {
         const val STUDY_FILE_CHANNEL = "saber/study/file_picker"
+        const val STUDY_DOCX_CHANNEL = "saber/study/docx_converter"
         const val STUDY_FILE_REQUEST_CODE = 0x5354
         const val DEFAULT_MAX_BYTES = 32L * 1024 * 1024
         const val TAG = "SaberStudyFile"
@@ -53,6 +54,33 @@ class MainActivity: FlutterActivity() {
                 } else {
                     result.notImplemented()
                 }
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, STUDY_DOCX_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method != "convertToPdf") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val bytes = call.argument<ByteArray>("bytes")
+                if (bytes == null) {
+                    result.error("invalid_args", "缺少 DOCX 文件内容。", null)
+                    return@setMethodCallHandler
+                }
+                Thread {
+                    try {
+                        val pdf = LibreOfficeDocxConverter.convertToPdf(applicationContext, bytes)
+                        runOnUiThread { result.success(pdf) }
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "DOCX to PDF conversion failed", e)
+                        runOnUiThread {
+                            result.error(
+                                "convert_failed",
+                                e.message ?: "DOCX 转 PDF 失败。",
+                                null
+                            )
+                        }
+                    }
+                }.start()
             }
     }
 

@@ -1,6 +1,7 @@
 import com.android.build.gradle.internal.api.ApkVariantOutputImpl
 import java.io.FileInputStream
 import java.util.Properties
+import org.gradle.api.tasks.Sync
 
 plugins {
     id("com.android.application")
@@ -15,6 +16,18 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 } else if (fallbackKeystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(fallbackKeystorePropertiesFile))
+}
+
+val lokitBuildDir = layout.buildDirectory.dir("lokit")
+val lokitJniDir = layout.buildDirectory.dir("lokit/jniLibs").get().asFile
+val lokitAssetsDir = layout.buildDirectory.dir("lokit/assets").get().asFile
+val unpackLokitArm64 by tasks.registering(Sync::class) {
+    from(zipTree(file("lokit/lokit-arm64.zip")))
+    into(lokitBuildDir.map { it.dir("jniLibs") })
+}
+val unpackLokitAssets by tasks.registering(Sync::class) {
+    from(zipTree(file("lokit/lokit-assets.zip")))
+    into(lokitBuildDir.map { it.dir("assets") })
 }
 
 android {
@@ -54,8 +67,18 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(lokitJniDir)
+            assets.srcDir(lokitAssetsDir)
+        }
+    }
+
     packaging {
         jniLibs.pickFirsts.add("lib/*/libc++_shared.so")
+        // Compress LibreOffice's large native libraries in the APK and extract
+        // them at install time; otherwise the APK grows by ~180 MB.
+        jniLibs.useLegacyPackaging = true
     }
 }
 
@@ -67,6 +90,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+tasks.named("preBuild") {
+    dependsOn(unpackLokitArm64, unpackLokitAssets)
 }
 
 dependencies {
